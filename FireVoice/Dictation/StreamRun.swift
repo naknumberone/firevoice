@@ -8,6 +8,7 @@ final class StreamRun {
         case failure(Error)
     }
 
+    private let timeout: Duration
     private let update: (Update) -> Void
     private var session: (any TranscriptionSession)?
     private var writer: Task<Void, Never>?
@@ -16,7 +17,10 @@ final class StreamRun {
     private var closed = false
     private var finishing = false
 
-    init(update: @escaping (Update) -> Void) { self.update = update }
+    init(timeout: Duration = .seconds(10), update: @escaping (Update) -> Void) {
+        self.timeout = timeout
+        self.update = update
+    }
 
     func start(
         audio: AsyncThrowingStream<Data, Error>,
@@ -87,7 +91,7 @@ final class StreamRun {
     private func setDeadline(_ message: String) {
         deadline?.cancel()
         deadline = Task {
-            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            do { try await Task.sleep(for: timeout) } catch { return }
             fail(DictationError(message))
         }
     }

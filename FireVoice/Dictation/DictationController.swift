@@ -126,6 +126,7 @@ final class DictationController {
         attempt = nil
         current?.microphone.stop()
         current?.run?.cancel()
+        keyboard.reset()
         panel.display.status = error.localizedDescription
         panel.display.finished = true
         if !panel.display.text.isEmpty { recoverableText = panel.display.text }

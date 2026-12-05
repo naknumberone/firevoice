@@ -21,6 +21,44 @@ struct StreamRunTests {
         #expect(session.finishCount == 1)
         #expect(final == "finished")
     }
+    @Test func cancelledOpeningClosesLateSession() async {
+        let session = MemorySession()
+        let audio = AsyncThrowingStream<Data, Error>.makeStream()
+        var updates = 0
+        var opened: CheckedContinuation<Void, Never>?
+        let run = StreamRun { _ in updates += 1 }
+        run.start(audio: audio.stream) {
+            await withCheckedContinuation { opened = $0 }
+            return session
+        }
+        while opened == nil { await Task.yield() }
+        run.cancel()
+        opened?.resume()
+        await run.wait()
+        #expect(session.cancelled)
+        #expect(updates == 0)
+    }
+
+    @Test func missingFinalTimesOutAndRejectsLateTranscript() async {
+        let session = MemorySession()
+        session.sendFinal = false
+        let audio = AsyncThrowingStream<Data, Error>.makeStream()
+        var errors = 0
+        var finals = 0
+        let run = StreamRun(timeout: .milliseconds(50)) { update in
+            if case .failure = update { errors += 1 }
+            if case .final = update { finals += 1 }
+        }
+        run.start(audio: audio.stream) { session }
+        run.expectFinal()
+        audio.continuation.finish()
+        await run.wait()
+        session.output.continuation.yield(.final("too late"))
+        #expect(errors == 1)
+        #expect(finals == 0)
+        #expect(session.cancelled)
+    }
+
 }
 
 @MainActor
@@ -29,12 +67,18 @@ private final class MemorySession: TranscriptionSession {
     var events: AsyncThrowingStream<TranscriptEvent, Error> { output.stream }
     var sent: [Data] = []
     var finishCount = 0
+    var sendFinal = true
+    var cancelled = false
 
     func send(_ pcm: Data) async throws { sent.append(pcm) }
     func endAudio() async throws {
         finishCount += 1
+        guard sendFinal else { return }
         output.continuation.yield(.final("finished"))
         output.continuation.finish()
     }
-    func cancel() { output.continuation.finish() }
+    func cancel() {
+        cancelled = true
+        output.continuation.finish()
+    }
 }

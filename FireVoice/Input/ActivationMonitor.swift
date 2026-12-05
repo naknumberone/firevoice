@@ -12,6 +12,7 @@ final class ActivationMonitor {
     private var activeTap = false
     private var gesture = ActivationGesture()
     private var timer: Task<Void, Never>?
+    private var generation = 0
     private var down = false
     private var hiddenKeys: Set<UInt16> = []
     private let settings: VoiceSettings
@@ -23,6 +24,7 @@ final class ActivationMonitor {
     }
 
     func install() {
+        if tap != nil, !activeTap, AXIsProcessTrusted() { stop() }
         guard tap == nil else { return }
         let mask: CGEventMask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(0) {
             $0 | (1 << $1.rawValue)
@@ -61,6 +63,7 @@ final class ActivationMonitor {
     }
 
     func reset() {
+        generation &+= 1
         timer?.cancel()
         gesture = ActivationGesture()
         down = false
@@ -130,7 +133,13 @@ final class ActivationMonitor {
     private func process(_ input: ActivationGesture.Event) -> [ActivationGesture.Action] {
         let now = ProcessInfo.processInfo.systemUptime
         let actions = gesture.handle(input, at: now)
-        actions.forEach(onAction)
+        if !actions.isEmpty {
+            let epoch = generation
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == epoch else { return }
+                actions.forEach(self.onAction)
+            }
+        }
         timer?.cancel()
         if let deadline = gesture.deadline {
             timer = Task {
