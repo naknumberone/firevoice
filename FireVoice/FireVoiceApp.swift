@@ -44,6 +44,7 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             return
         }
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.15)
         controller.trace.record("app.launch")
         observeProviderSelection(controller.settings, keys: .shared)
         AccessibilityDestination.prepare(NSWorkspace.shared.frontmostApplication)

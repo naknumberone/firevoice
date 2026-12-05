@@ -8,15 +8,31 @@ final class AccessibilityDestination: TextDestination {
     private let window: AXUIElement
     private let field: AXUIElement
     private let pid: pid_t
-    private let document: String?
+    private let document: AXTextAttribute
+    private static let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+
+    static func needsManualAccessibility(enabled: Bool?, focusedRole: @autoclosure () -> String?)
+        -> Bool
+    {
+        guard enabled == false else { return false }
+        return !textRoles.contains(focusedRole() ?? "")
+    }
 
     static func prepare(_ application: NSRunningApplication?) {
         guard AXIsProcessTrusted(), let application,
             application.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return }
         let app = AXUIElementCreateApplication(application.processIdentifier)
-        AXUIElementSetMessagingTimeout(app, 0.15)
-        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let key = "AXManualAccessibility"
+        func focusedRole() -> String? {
+            guard let field = element(app, kAXFocusedUIElementAttribute) else { return nil }
+            return attribute(field, kAXRoleAttribute) as? String
+        }
+        guard
+            needsManualAccessibility(
+                enabled: attribute(app, key) as? Bool, focusedRole: focusedRole())
+        else { return }
+        AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanTrue)
     }
 
     init?(trace: DictationTrace) {
@@ -41,13 +57,16 @@ final class AccessibilityDestination: TextDestination {
         }
         self.pid = pid
         app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.15)
         guard let window = Self.element(app, kAXFocusedWindowAttribute, trace: trace),
             let field = Self.element(app, kAXFocusedUIElementAttribute, trace: trace)
         else { return nil }
         self.window = window
         self.field = field
-        document = Self.attribute(window, kAXDocumentAttribute) as? String
+        guard let document = Self.optionalText(window, kAXDocumentAttribute) else {
+            trace.record("ax.documentUnavailable")
+            return nil
+        }
+        self.document = document
     }
 
     private lazy var pasteItem: AXUIElement? = {
@@ -61,7 +80,8 @@ final class AccessibilityDestination: TextDestination {
         guard supportsWriting, settable(kAXSelectedTextRangeAttribute) else { return false }
         var ancestor: AXUIElement? = field
         var visited = Set<AXUIElement>()
-        while let node = ancestor, visited.insert(node).inserted {
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        while let node = ancestor, ContinuousClock.now < deadline, visited.insert(node).inserted {
             if CFEqual(node, window) { return true }
             guard let role = Self.attribute(node, kAXRoleAttribute) as? String, role != "AXWebArea"
             else { break }
@@ -81,7 +101,7 @@ final class AccessibilityDestination: TextDestination {
             return nil
         }
         guard CFEqual(activeWindow, window) else { return rejected("windowChanged") }
-        guard Self.attribute(activeWindow, kAXDocumentAttribute) as? String == document else {
+        guard Self.optionalText(activeWindow, kAXDocumentAttribute) == document else {
             return rejected("documentChanged")
         }
         guard let focused = Self.element(app, kAXFocusedUIElementAttribute, trace: trace) else {
@@ -91,11 +111,13 @@ final class AccessibilityDestination: TextDestination {
         guard let role = Self.attribute(field, kAXRoleAttribute, trace: trace) as? String else {
             return nil
         }
-        guard [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) else {
+        guard Self.textRoles.contains(role) else {
             return rejected("unsupportedRole role=" + role)
         }
-        guard Self.attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole
-        else {
+        guard let subrole = Self.optionalText(field, kAXSubroleAttribute) else {
+            return rejected("subroleUnavailable")
+        }
+        guard subrole != .text(kAXSecureTextFieldSubrole) else {
             return rejected("secureField")
         }
         guard Self.attribute(field, kAXEnabledAttribute, trace: trace) as? Bool == true else {
@@ -156,57 +178,10 @@ final class AccessibilityDestination: TextDestination {
         return Self.submitPaste(text, using: item, trace: trace) { read() == original }
     }
 
-    static func submitPaste(
-        _ text: String, using item: AXUIElement, board: NSPasteboard = .general,
-        trace: DictationTrace, targetIsCurrent: () -> Bool
-    ) -> (() -> Void)? {
-        guard targetIsCurrent() else {
-            trace.record("paste.editorChanged")
-            return nil
-        }
-        guard let swap = PasteboardSwap(text, board: board) else {
-            trace.record("paste.clipboardUnavailable")
-            return nil
-        }
-        guard Self.attribute(item, kAXEnabledAttribute) as? Bool == true else {
-            trace.record("paste.commandDisabled")
-            swap.restore()
-            return nil
-        }
-        guard targetIsCurrent(), swap.ownsClipboard else {
-            trace.record("paste.editorOrClipboardChanged")
-            swap.restore()
-            return nil
-        }
-        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
-        trace.record("paste.command status=\(result.rawValue)")
-        guard result == .success || result == .cannotComplete else {
-            swap.restore()
-            return nil
-        }
-        return swap.restore
-    }
-
-    static func pasteMenuItem(in app: AXUIElement) -> AXUIElement? {
-        guard let bar = Self.element(app, kAXMenuBarAttribute) else { return nil }
-        func children(_ element: AXUIElement) -> [AXUIElement] {
-            Self.attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
-        }
-        for title in children(bar) {
-            guard let menu = children(title).first else { continue }
-            let commands = children(menu).filter {
-                Self.attribute($0, kAXMenuItemCmdModifiersAttribute) as? Int == 0
-            }
-            func shortcut(_ item: AXUIElement) -> String? {
-                (Self.attribute(item, kAXMenuItemCmdCharAttribute) as? String)?.lowercased()
-            }
-            if commands.contains(where: { shortcut($0) == "c" }),
-                let paste = commands.first(where: { shortcut($0) == "v" })
-            {
-                return paste
-            }
-        }
-        return nil
+    private static func optionalText(_ element: AXUIElement, _ name: String) -> AXTextAttribute? {
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return AXTextAttribute(status: status, value: value)
     }
 
     private func set(_ key: String, _ value: CFTypeRef) -> Bool {
@@ -243,5 +218,86 @@ final class AccessibilityDestination: TextDestination {
             CFGetTypeID(value) == AXUIElementGetTypeID()
         else { return nil }
         return unsafeDowncast(value, to: AXUIElement.self)
+    }
+}
+
+extension AccessibilityDestination {
+    static func submitPaste(
+        _ text: String, using item: AXUIElement, board: NSPasteboard = .general,
+        trace: DictationTrace, targetIsCurrent: () -> Bool
+    ) -> (() -> Void)? {
+        guard targetIsCurrent() else {
+            trace.record("paste.editorChanged")
+            return nil
+        }
+        guard let swap = PasteboardSwap(text, board: board) else {
+            trace.record("paste.clipboardUnavailable")
+            return nil
+        }
+        guard Self.attribute(item, kAXEnabledAttribute) as? Bool == true else {
+            trace.record("paste.commandDisabled")
+            swap.restore()
+            return nil
+        }
+        guard targetIsCurrent(), swap.ownsClipboard else {
+            trace.record("paste.editorOrClipboardChanged")
+            swap.restore()
+            return nil
+        }
+        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        trace.record("paste.command status=\(result.rawValue)")
+        guard result == .success || result == .cannotComplete else {
+            swap.restore()
+            return nil
+        }
+        return swap.restore
+    }
+
+    static func pasteMenuItem(in app: AXUIElement) -> AXUIElement? {
+        guard let bar = Self.element(app, kAXMenuBarAttribute) else { return nil }
+        func children(_ element: AXUIElement) -> [AXUIElement] {
+            Self.attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        }
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        for title in children(bar) {
+            guard ContinuousClock.now < deadline else { return nil }
+            guard let menu = children(title).first else { continue }
+            var hasCopy = false
+            var paste: AXUIElement?
+            for item in children(menu) {
+                guard ContinuousClock.now < deadline else { return nil }
+                switch commandKey(of: item) {
+                case "c": hasCopy = true
+                case "v": paste = item
+                default: break
+                }
+                if hasCopy, let paste { return paste }
+            }
+        }
+        return nil
+    }
+
+    private static func commandKey(of item: AXUIElement) -> String? {
+        let keys = [kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute] as CFArray
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(item, keys, [], &raw) == .success,
+            let values = raw as? [Any], values.count == 2, values[1] as? Int == 0
+        else { return nil }
+        return (values[0] as? String)?.lowercased()
+    }
+}
+
+enum AXTextAttribute: Equatable {
+    case absent
+    case text(String)
+
+    init?(status: AXError, value: CFTypeRef?) {
+        switch status {
+        case .noValue, .attributeUnsupported: self = .absent
+        case .success:
+            guard let text = value as? String else { return nil }
+            self = .text(text)
+        default: return nil
+        }
     }
 }
