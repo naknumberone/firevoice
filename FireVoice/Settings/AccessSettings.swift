@@ -3,23 +3,18 @@ import AVFoundation
 import SwiftUI
 
 struct AccessSettings: View {
-    @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    @State private var accessibility = AXIsProcessTrusted()
+    @State private var permissions = PermissionStatus.current()
 
     var body: some View {
         SettingsCard("Permissions") {
             LabeledContent("Microphone") {
-                if microphone == .authorized {
+                if permissions.microphone == .authorized {
                     Image(systemName: "checkmark")
                 } else {
                     Button("Allow…") {
-                        if microphone == .notDetermined {
-                            Task {
-                                _ = await AVCaptureDevice.requestAccess(for: .audio)
-                                refresh()
-                            }
-                        } else {
-                            openPrivacy("Microphone")
+                        Task {
+                            await permissions.requestMicrophone()
+                            refresh()
                         }
                     }
                 }
@@ -27,11 +22,11 @@ struct AccessSettings: View {
             .padding(14)
             Divider()
             LabeledContent("Accessibility") {
-                if accessibility {
+                if permissions.accessibility {
                     Image(systemName: "checkmark")
                 } else {
                     Button("Open Settings…") {
-                        openPrivacy("Accessibility")
+                        PermissionStatus.openPrivacy("Accessibility")
                     }
                 }
             }.padding(14)
@@ -43,15 +38,6 @@ struct AccessSettings: View {
     }
 
     private func refresh() {
-        accessibility = AXIsProcessTrusted()
-        microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    }
-
-    private func openPrivacy(_ name: String) {
-        if let url = URL(
-            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + name)
-        {
-            NSWorkspace.shared.open(url)
-        }
+        permissions = .current()
     }
 }

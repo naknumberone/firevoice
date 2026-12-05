@@ -62,6 +62,7 @@ final class DictationController {
     private var keys: ProviderKey?
     private var pendingProvider: String?
     private var keyOperations = 0
+    var keyAccessFailed: ((Error) -> Void)?
     private var preparation: Task<Void, Never>?
     private(set) var inputAvailable = false
 
@@ -277,13 +278,27 @@ extension DictationController {
         return keyboard.install()
     }
 
-    func startInput(keys: ProviderKey = .shared) {
+    func startInput(keys: ProviderKey, preparedProvider: String? = nil) {
         guard self.keys == nil else { return }
         self.keys = keys
+        var prepared = preparedProvider
         providerSelection = settings.$providerID.removeDuplicates().sink { [weak self] provider in
-            self?.pendingProvider = provider
-            self?.prepareWhenIdle()
+            guard let self else { return }
+            if prepared == provider {
+                prepared = nil
+                inputAvailable = true
+                frontmostAppChanged()
+            } else {
+                prepared = nil
+                checkProvider(provider)
+            }
         }
+    }
+
+    private func checkProvider(_ provider: String) {
+        guard keys != nil else { return }
+        pendingProvider = provider
+        prepareWhenIdle()
     }
 
     private func prepareWhenIdle() {
@@ -293,7 +308,12 @@ extension DictationController {
         pendingProvider = nil
         beginKeyAccess()
         preparation = Task { [weak self] in
-            if !Task.isCancelled { await keys.prepare(for: provider) }
+            let result = await keys.prepare(for: provider)
+            if !Task.isCancelled, self?.settings.providerID == provider,
+                case .failure(let error) = result
+            {
+                self?.keyAccessFailed?(error)
+            }
             self?.endKeyAccess()
         }
     }

@@ -12,6 +12,12 @@ struct SettingsView: View {
     let controller: DictationController
     @State private var page = Page.dictionary
 
+    init(settings: VoiceSettings, controller: DictationController, opensDictation: Bool = false) {
+        self.settings = settings
+        self.controller = controller
+        _page = State(initialValue: opensDictation ? .dictation : .dictionary)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 22) {

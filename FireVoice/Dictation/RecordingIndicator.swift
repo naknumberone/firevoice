@@ -16,9 +16,10 @@ final class RecordingIndicator: NSView {
         wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        flame.image = NSImage(systemSymbolName: "flame.circle.fill", accessibilityDescription: nil)
+        flame.image = NSImage(
+            systemSymbolName: FireAppearance.flameSymbol, accessibilityDescription: nil)
         flame.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        flame.contentTintColor = NSColor(srgbRed: 1, green: 0.57, blue: 0.29, alpha: 1)
+        flame.contentTintColor = FireAppearance.flameColor
         flame.imageScaling = .scaleProportionallyUpOrDown
         flame.setAccessibilityElement(false)
         addSubview(flame)

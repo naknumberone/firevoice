@@ -1,6 +1,8 @@
 import SwiftUI
 
 enum FireAppearance {
+    static let flameSymbol = "flame.circle.fill"
+    static let flameColor = NSColor(srgbRed: 1, green: 0.57, blue: 0.29, alpha: 1)
     static let sidebar = color(light: 0xF2F0ED, dark: 0x211E1C)
     static let page = color(light: 0xFBFAF8, dark: 0x282523)
     static let card = color(light: 0xFFFFFF, dark: 0x302C29)
