@@ -19,18 +19,27 @@ struct DictationLifecycleTests {
         var microphones = [openAIMicrophone, sonioxMicrophone]
         let controller = DictationController(
             settings: settings, providers: [openAI, StubProvider(session: soniox)],
-            panel: SilentPanel(), microphone: { microphones.removeFirst() },
+            panel: SilentPanel(), microphone: { microphones.removeFirst() }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
+
+        let backend = TestKeychain()
+        controller.startInput(keys: backend.makeStore())
+        await wait { controller.inputAvailable }
 
         controller.handle(.arm)
         #expect(openAIMicrophone.sampleRate == 24_000)
         controller.handle(handsFree ? .handsFree : .hold)
         openAIMicrophone.output.continuation.yield(Data([1, 2]))
         settings.providerID = "soniox"
+        #expect(backend.state.withLock { $0.reads["soniox"] } == nil)
+        #expect(controller.inputAvailable)
         controller.handle(.finish)
         await wait { field.state?.value == "Use SwiftUI" }
         #expect(field.state?.value == "Use SwiftUI")
         #expect(field.writes == 1)
+        await wait {
+            controller.inputAvailable && backend.state.withLock { $0.reads["soniox"] == 1 }
+        }
 
         controller.handle(.arm)
         #expect(sonioxMicrophone.sampleRate == 16_000)
@@ -39,6 +48,25 @@ struct DictationLifecycleTests {
         await soniox.untilCancelled()
         await wait { controller.recoverableText == "finished" }
         #expect(controller.recoverableText == "finished")
+    }
+
+    @Test func secureInputAppearingDuringTargetCapturePreventsMicrophoneStart() async throws {
+        let session = MemorySession()
+        let microphone = StubMicrophone {}
+        let panel = SilentPanel()
+        var secure = false
+        let controller = DictationController(
+            settings: try isolatedSettings(),
+            providers: [StubProvider(session: session)], panel: panel,
+            microphone: { microphone }, secureInput: { secure },
+            insertion: { _ in
+                secure = true
+                return nil
+            })
+        controller.handle(.arm)
+        controller.handle(.hold)
+        #expect(microphone.sampleRate == nil)
+        #expect(!panel.isVisible)
     }
 
     @Test(arguments: [true, false])
@@ -56,7 +84,7 @@ struct DictationLifecycleTests {
         field.state = FieldState(value: "Private document", range: NSRange(location: 0, length: 0))
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
-            panel: panel, microphone: { StubMicrophone {} },
+            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             trace: DictationTrace(log: log),
             insertion: { trace in
                 fieldAvailable ? TextInsertion(destination: field, trace: trace) : nil
@@ -112,7 +140,7 @@ struct DictationLifecycleTests {
         let panel = SilentPanel()
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
-            panel: panel, microphone: { StubMicrophone {} },
+            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
         controller.handle(.arm)
         controller.handle(.handsFree)
@@ -138,7 +166,7 @@ struct DictationLifecycleTests {
             defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
         let controller = DictationController(
             settings: settings, providers: [StubProvider(session: session)],
-            panel: panel, microphone: { StubMicrophone {} },
+            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
         controller.handle(.arm)
         controller.handle(handsFree ? .handsFree : .hold)
@@ -167,7 +195,7 @@ struct DictationLifecycleTests {
         let panel = SilentPanel()
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
-            panel: panel, microphone: { StubMicrophone {} },
+            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
         controller.handle(.arm)
         controller.handle(.hold)
@@ -189,7 +217,8 @@ struct DictationLifecycleTests {
         let panel = SilentPanel()
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
-            panel: panel, microphone: { StubMicrophone {} }, insertion: { _ in nil })
+            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
+            insertion: { _ in nil })
         controller.handle(.arm)
         controller.handle(.hold)
         controller.handle(.finish)
@@ -213,7 +242,7 @@ extension DictationLifecycleTests {
         let panel = SilentPanel()
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
-            panel: panel, microphone: { StubMicrophone {} },
+            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
         controller.handle(.arm)
         controller.handle(.hold)
@@ -238,7 +267,7 @@ extension DictationLifecycleTests {
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
             panel: panel,
-            microphone: { StubMicrophone { steps.append("microphone") } },
+            microphone: { StubMicrophone { steps.append("microphone") } }, secureInput: { false },
             insertion: { _ in
                 steps.append("editor")
                 return TextInsertion(destination: field)
@@ -265,7 +294,7 @@ extension DictationLifecycleTests {
         let field = FakeDestination()
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [provider],
-            panel: SilentPanel(), microphone: { StubMicrophone {} },
+            panel: SilentPanel(), microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
         controller.handle(.arm)
         controller.handle(.hold)
@@ -297,7 +326,7 @@ private final class StubProvider: TranscriptionProvider {
 }
 
 @MainActor
-private final class StubMicrophone: MicrophoneInput {
+final class StubMicrophone: MicrophoneInput {
     private(set) var sampleRate: Double?
     let output = AsyncThrowingStream<Data, Error>.makeStream()
     let started: () -> Void

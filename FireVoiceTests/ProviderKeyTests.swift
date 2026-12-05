@@ -13,8 +13,8 @@ struct ProviderKeyTests {
         settings.providerID = "openai"
         let backend = TestKeychain()
         let keys = backend.makeStore()
-        let delegate = VoiceAppDelegate()
-        delegate.observeProviderSelection(settings, keys: keys)
+        let controller = DictationController(settings: settings)
+        controller.startInput(keys: keys)
         for id in ["openai", "soniox"] {
             settings.providerID = id
             let deadline = ContinuousClock.now + .seconds(2)
@@ -25,6 +25,88 @@ struct ProviderKeyTests {
             _ = try await keys.read(for: id)
         }
         #expect(backend.state.withLock { $0.reads } == ["openai": 1, "soniox": 1])
+    }
+
+    @MainActor @Test func pendingPromptBlocksInputAcrossShutdown() async throws {
+        let entered = OSAllocatedUnfairLock(initialState: false)
+        let release = DispatchSemaphore(value: 0)
+        let keys = ProviderKey(
+            readItem: { _ in
+                entered.withLock { $0 = true }
+                _ = release.wait(timeout: .now() + 5)
+                return "fixture"
+            }, writeItem: { _, _ in })
+        let settings = VoiceSettings(
+            defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        var captures = 0
+        let controller = DictationController(
+            settings: settings,
+            microphone: { StubMicrophone { Issue.record("Started microphone") } },
+            secureInput: { false },
+            insertion: { _ in
+                captures += 1
+                return nil
+            })
+        #expect(!controller.inputAvailable)
+        controller.startInput(keys: keys)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !entered.withLock({ $0 }), ContinuousClock.now < deadline { await Task.yield() }
+        #expect(entered.withLock { $0 })
+        #expect(!controller.inputAvailable)
+        #expect(controller.refreshKeyboard() == .unavailable)
+        controller.handle(.arm)
+        #expect(captures == 0)
+        controller.shutdown()
+        release.signal()
+        _ = try await keys.read(for: settings.providerID)
+        await Task.yield()
+        #expect(!controller.inputAvailable)
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func writeCompletionRestoresInputAndPreparesLatestSelection(denied: Bool) async throws {
+        let entered = OSAllocatedUnfairLock(initialState: false)
+        let release = DispatchSemaphore(value: 0)
+        let backend = TestKeychain()
+        let keys = ProviderKey(
+            readItem: { id in
+                backend.state.withLock { $0.reads[id, default: 0] += 1 }
+                return "fixture"
+            },
+            writeItem: { _, _ in
+                entered.withLock { $0 = true }
+                _ = release.wait(timeout: .now() + 5)
+                if denied { throw TestKeychain.Denied() }
+            })
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let settings = VoiceSettings(defaults: defaults)
+        settings.providerID = "soniox"
+        let controller = DictationController(settings: settings)
+        controller.startInput(keys: keys)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !controller.inputAvailable, ContinuousClock.now < deadline { await Task.yield() }
+        let write = Task { try await controller.saveKey("fixture", for: "soniox") }
+        while !entered.withLock({ $0 }), ContinuousClock.now < deadline { await Task.yield() }
+        #expect(entered.withLock { $0 })
+        settings.providerID = "openai"
+        #expect(!controller.inputAvailable)
+        #expect(backend.state.withLock { $0.reads["openai"] } == nil)
+        release.signal()
+        if denied {
+            await #expect(throws: TestKeychain.Denied.self) { try await write.value }
+        } else {
+            try await write.value
+        }
+        while !controller.inputAvailable, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(controller.inputAvailable)
+        #expect(backend.state.withLock { $0.reads["openai"] } == 1)
+        controller.shutdown()
+    }
+
+    @Test func bundleProhibitsSimultaneousLaunches() {
+        #expect(
+            Bundle.main.object(forInfoDictionaryKey: "LSMultipleInstancesProhibited") as? Bool
+                == true)
     }
 
     @Test func dictationCannotStartAKeychainPromptEvenBeforePreparation() async throws {

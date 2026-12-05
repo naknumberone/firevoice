@@ -12,7 +12,7 @@ final class AccessibilityDestination: TextDestination {
     private static let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
 
     static func prepare(_ application: NSRunningApplication?) {
-        guard AXIsProcessTrusted(), let application,
+        guard !IsSecureEventInputEnabled(), AXIsProcessTrusted(), let application,
             application.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return }
         let app = AXUIElementCreateApplication(application.processIdentifier)

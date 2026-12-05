@@ -1,8 +1,9 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 
 @MainActor
-final class DictationController {
+final class DictationController: ObservableObject {
     @MainActor private final class Attempt {
         let id = UUID()
         let provider: any TranscriptionProvider
@@ -34,22 +35,30 @@ final class DictationController {
     let panel: any DictationPresenting
     private let makeMicrophone: () -> any MicrophoneInput
     let trace: DictationTrace
+    private let secureInput: () -> Bool
     private let captureInsertion: (DictationTrace) -> TextInsertion?
     private var candidate: Attempt?
     private var attempt: Attempt?
     private(set) var recoverableText = ""
     lazy var keyboard = ActivationMonitor(
-        settings: settings, trace: trace,
+        settings: settings, trace: trace, secureInput: secureInput,
         canDismiss: { [weak self] in self?.panel.isVisible == true },
         onAction: { [weak self] in self?.handle($0) })
 
     private var configurationChanges: AnyCancellable?
+    private var providerSelection: AnyCancellable?
+    private var keys: ProviderKey?
+    private var pendingProvider: String?
+    private var keyOperations = 0
+    private var preparation: Task<Void, Never>?
+    @Published private(set) var inputAvailable = false
 
     init(
         settings: VoiceSettings = VoiceSettings(),
         providers: [any TranscriptionProvider] = [SonioxProvider(), OpenAIProvider()],
         panel: any DictationPresenting = DictationPanel(),
         microphone: @escaping () -> any MicrophoneInput = { MicrophoneCapture() },
+        secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
         trace: DictationTrace = .standard,
         insertion: @escaping (DictationTrace) -> TextInsertion? = { trace in
             guard let field = AccessibilityDestination(trace: trace) else { return nil }
@@ -60,13 +69,16 @@ final class DictationController {
         self.settings = settings
         self.providers = providers
         self.panel = panel
+        self.secureInput = secureInput
         makeMicrophone = microphone
         captureInsertion = insertion
     }
 
     @discardableResult
     func refreshKeyboard() -> ActivationMonitor.Mode {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+        guard inputAvailable,
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        else {
             return .unavailable
         }
         if configurationChanges == nil {
@@ -77,6 +89,7 @@ final class DictationController {
     }
 
     func handle(_ action: ActivationGesture.Action) {
+        defer { prepareWhenIdle() }
         if action != .arm {
             (candidate?.trace ?? attempt?.trace ?? trace).record(
                 "gesture." + String(describing: action))
@@ -101,7 +114,14 @@ final class DictationController {
         }
     }
 
+    private func permitsCapture() -> Bool {
+        guard secureInput() else { return true }
+        if candidate != nil || attempt != nil { handle(.dismiss) }
+        return false
+    }
+
     private func arm() {
+        guard keyOperations == 0, pendingProvider == nil, permitsCapture() else { return }
         candidate?.microphone.stop()
         guard let provider = providers.first(where: { $0.id == settings.providerID }) else {
             return
@@ -111,6 +131,7 @@ final class DictationController {
         current.trace.record("attempt.armed provider=" + provider.id)
         candidate = current
         current.insertion = captureInsertion(current.trace)
+        guard permitsCapture() else { return }
         current.trace.record(current.insertion == nil ? "target.unavailable" : "target.captured")
         do {
             current.audio = try current.microphone.start(sampleRate: provider.sampleRate)
@@ -122,6 +143,7 @@ final class DictationController {
     }
 
     private func activate(handsFree: Bool) {
+        guard permitsCapture() else { return }
         if let candidate {
             cancelActive()
             attempt = candidate
@@ -187,6 +209,7 @@ final class DictationController {
             let inserted = await current.insertion?.finish(text) == true
             guard attempt === current else { return }
             attempt = nil
+            defer { prepareWhenIdle() }
             current.trace.record(inserted ? "delivery.inserted" : "delivery.notInserted")
             if text.isEmpty || inserted {
                 panel.hide()
@@ -199,6 +222,7 @@ final class DictationController {
     }
 
     private func fail(_ error: Error) {
+        defer { prepareWhenIdle() }
         let current = attempt
         current?.trace.record("attempt.failed code=\((error as NSError).code)")
         attempt = nil
@@ -214,6 +238,11 @@ final class DictationController {
     }
 
     func shutdown() {
+        inputAvailable = false
+        providerSelection = nil
+        preparation?.cancel()
+        keys = nil
+        pendingProvider = nil
         candidate?.microphone.stop()
         candidate = nil
         cancelActive()
@@ -229,5 +258,68 @@ final class DictationController {
         current.run?.cancel()
         current.delivery?.cancel()
         if current.run != nil { panel.hide() }
+    }
+}
+
+extension DictationController {
+    func startInput(keys: ProviderKey = .shared) {
+        guard self.keys == nil else { return }
+        self.keys = keys
+        providerSelection = settings.$providerID.removeDuplicates().sink { [weak self] provider in
+            self?.pendingProvider = provider
+            self?.prepareWhenIdle()
+        }
+    }
+
+    private func prepareWhenIdle() {
+        guard keyOperations == 0, candidate == nil, attempt == nil,
+            let provider = pendingProvider, let keys
+        else { return }
+        pendingProvider = nil
+        beginKeyAccess()
+        preparation = Task { [weak self] in
+            if !Task.isCancelled { await keys.prepare(for: provider) }
+            self?.endKeyAccess()
+        }
+    }
+
+    func saveKey(_ key: String, for provider: String) async throws {
+        guard let keys else { throw CancellationError() }
+        beginKeyAccess()
+        defer { endKeyAccess() }
+        try await keys.save(key, for: provider)
+    }
+
+    private func beginKeyAccess() {
+        keyOperations += 1
+        if keyOperations == 1 {
+            inputAvailable = false
+            keyboard.stop()
+            if candidate != nil || attempt != nil { handle(.dismiss) }
+            trace.record("keychain.begin")
+        }
+    }
+
+    private func endKeyAccess() {
+        keyOperations -= 1
+        guard keyOperations == 0 else { return }
+        trace.record("keychain.end")
+        guard keys != nil else { return }
+        if pendingProvider != nil {
+            prepareWhenIdle()
+        } else {
+            inputAvailable = true
+            frontmostAppChanged()
+        }
+    }
+
+    func frontmostAppChanged() {
+        guard inputAvailable,
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        else { return }
+        if permitsCapture() {
+            AccessibilityDestination.prepare(NSWorkspace.shared.frontmostApplication)
+        }
+        if keyboard.mode != .active { refreshKeyboard() }
     }
 }

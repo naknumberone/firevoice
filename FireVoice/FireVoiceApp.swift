@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 @main
@@ -32,33 +31,33 @@ struct FireVoiceApp: App {
 @MainActor
 final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
     let controller = DictationController()
-    private var providerSelection: AnyCancellable?
-
-    func observeProviderSelection(_ settings: VoiceSettings, keys: ProviderKey) {
-        providerSelection = settings.$providerID.removeDuplicates().sink { provider in
-            Task { await keys.prepare(for: provider) }
-        }
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             return
         }
+        let current = NSRunningApplication.current
+        if let id = current.bundleIdentifier,
+            let existing = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                .first(where: {
+                    $0.processIdentifier != current.processIdentifier && $0.isFinishedLaunching
+                        && !$0.isTerminated
+                })
+        {
+            controller.trace.record("app.duplicate")
+            existing.activate(options: [])
+            NSApp.terminate(nil)
+            return
+        }
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.15)
         controller.trace.record("app.launch")
-        observeProviderSelection(controller.settings, keys: .shared)
-        AccessibilityDestination.prepare(NSWorkspace.shared.frontmostApplication)
-        let mode = controller.refreshKeyboard()
-        controller.trace.record(
-            "app.started accessibility=\(AXIsProcessTrusted()) shortcut=\(mode)")
+        controller.startInput()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(frontmostAppChanged),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
 
     @objc private func frontmostAppChanged(_ notification: Notification) {
-        AccessibilityDestination.prepare(NSWorkspace.shared.frontmostApplication)
-        if controller.keyboard.mode != .active { controller.refreshKeyboard() }
+        controller.frontmostAppChanged()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { controller.refreshKeyboard() }

@@ -3,7 +3,7 @@ import AVFoundation
 import SwiftUI
 
 struct AccessSettings: View {
-    let refreshKeyboard: () -> ActivationMonitor.Mode
+    @ObservedObject var controller: DictationController
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var accessibility = AXIsProcessTrusted()
     @State private var inputMonitoring = CGPreflightListenEventAccess()
@@ -12,16 +12,20 @@ struct AccessSettings: View {
     var body: some View {
         SettingsCard("Permissions") {
             LabeledContent("Global shortcut") {
-                switch keyboard {
-                case .active: Label("Ready", systemImage: "checkmark")
-                case .listenOnly: Text("Listening only")
-                case .unavailable:
-                    Text("Unavailable")
-                    Button("Retry") { refresh() }
+                if controller.inputAvailable {
+                    switch keyboard {
+                    case .active: Label("Ready", systemImage: "checkmark")
+                    case .listenOnly: Text("Listening only")
+                    case .unavailable:
+                        Text("Unavailable")
+                        Button("Retry") { refresh() }
+                    }
+                } else {
+                    ProgressView().controlSize(.small)
                 }
             }
             .padding(14)
-            if keyboard == .unavailable {
+            if controller.inputAvailable, keyboard == .unavailable {
                 Divider()
                 LabeledContent("Input Monitoring") {
                     if inputMonitoring {
@@ -67,6 +71,7 @@ struct AccessSettings: View {
             }.padding(14)
         }
         .onAppear { refresh() }
+        .onChange(of: controller.inputAvailable) { _ in refresh() }
         .onReceive(
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
         ) { _ in refresh() }
@@ -76,7 +81,7 @@ struct AccessSettings: View {
         accessibility = AXIsProcessTrusted()
         inputMonitoring = CGPreflightListenEventAccess()
         microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-        keyboard = refreshKeyboard()
+        keyboard = controller.refreshKeyboard()
     }
 
     private func openPrivacy(_ name: String) {

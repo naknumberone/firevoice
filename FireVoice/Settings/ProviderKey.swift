@@ -16,6 +16,7 @@ actor ProviderKey {
     }
 
     func prepare(for provider: String) {
+        guard !Task.isCancelled else { return }
         if case .success? = keys[provider] { return }
         keys[provider] = Result { try readItem(provider) }
     }

@@ -78,10 +78,12 @@ struct SettingsView: View {
                             }.labelsHidden().fixedSize()
                         }.padding(14)
                         Divider()
-                        ProviderCredentials(providerID: settings.providerID, keys: .shared)
-                            .id(settings.providerID).padding(14)
+                        ProviderCredentials(
+                            providerID: settings.providerID, save: controller.saveKey
+                        )
+                        .id(settings.providerID).padding(14)
                     }
-                    AccessSettings { controller.refreshKeyboard() }
+                    AccessSettings(controller: controller)
                 }.padding(1)
             }
         }.padding(26)
@@ -109,7 +111,7 @@ struct SettingsCard<Content: View>: View {
 
 struct ProviderCredentials: View {
     let providerID: String
-    let keys: ProviderKey
+    let save: (String, String) async throws -> Void
     @State private var key = ""
     @State private var message = ""
     @State private var saving = false
@@ -140,7 +142,7 @@ struct ProviderCredentials: View {
         Task {
             defer { saving = false }
             do {
-                try await keys.save(value, for: providerID)
+                try await save(value, providerID)
                 key = ""
                 message = value.isEmpty ? "Removed" : "Saved"
             } catch {

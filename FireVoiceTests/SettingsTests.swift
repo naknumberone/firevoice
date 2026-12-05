@@ -14,7 +14,7 @@ struct SettingsTests {
         for id in ["soniox", "openai", "soniox"] {
             var appeared = false
             let host = NSHostingView(
-                rootView: ProviderCredentials(providerID: id, keys: keys)
+                rootView: ProviderCredentials(providerID: id) { try await keys.save($0, for: $1) }
                     .onAppear { appeared = true })
             window.contentView = host
             host.layoutSubtreeIfNeeded()
