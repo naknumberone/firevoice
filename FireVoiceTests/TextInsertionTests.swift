@@ -81,6 +81,17 @@ struct TextInsertionTests {
         #expect(!(await insertion.finish("duplicate")))
     }
 
+    @Test func finalDeliveryCanBeConfirmedWhenEditorStopsReportingTheCaret() async throws {
+        let field = FakeDestination()
+        field.supportsWriting = false
+        field.allowsPaste = true
+        field.losesCaretAfterPaste = true
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(await insertion.finish("exactly once"))
+        #expect(field.state?.value == "exactly once")
+        #expect(field.restores == 1)
+    }
+
     @Test func delayedEditorAcknowledgmentDoesNotDuplicateTextOrLoseTheFinal() async throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
@@ -164,6 +175,7 @@ final class FakeDestination: TextDestination {
     var writes = 0
     var pastes = 0
     var restores = 0
+    var losesCaretAfterPaste = false
     var allowsPaste = false
     var delayed = false
 
@@ -178,7 +190,8 @@ final class FakeDestination: TextDestination {
         return { self.restores += 1 }
     }
 
-    func read() -> FieldState? { state }
+    var focusedValue: String? { state?.value }
+    func read() -> FieldState? { losesCaretAfterPaste && pastes > 0 ? nil : state }
     func write(_ edit: FieldEdit, from original: FieldState) -> Bool {
         writes += 1
         guard writeResult else { return false }

@@ -36,7 +36,7 @@ final class AccessibilityDestination: TextDestination {
 
     var supportsWriting: Bool { settable(kAXSelectedTextAttribute) }
 
-    func read() -> FieldState? {
+    var focusedValue: String? {
         guard !IsSecureEventInputEnabled(),
             NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
             let activeWindow = Self.element(app, kAXFocusedWindowAttribute),
@@ -46,9 +46,14 @@ final class AccessibilityDestination: TextDestination {
             let role = Self.attribute(field, kAXRoleAttribute) as? String,
             [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role),
             Self.attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
-            Self.attribute(field, kAXEnabledAttribute) as? Bool == true,
-            let value = Self.attribute(field, kAXValueAttribute) as? String
+            Self.attribute(field, kAXEnabledAttribute) as? Bool == true
         else { return nil }
+        if let value = Self.attribute(field, kAXValueAttribute) as? String { return value }
+        return Self.attribute(field, kAXNumberOfCharactersAttribute) as? Int == 0 ? "" : nil
+    }
+
+    func read() -> FieldState? {
+        guard let value = focusedValue else { return nil }
         guard let raw = Self.attribute(field, kAXSelectedTextRangeAttribute) else {
             guard value.isEmpty, Self.attribute(field, kAXNumberOfCharactersAttribute) as? Int == 0
             else { return nil }

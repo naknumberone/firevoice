@@ -4,6 +4,7 @@ import Foundation
 protocol TextDestination: AnyObject {
     var supportsWriting: Bool { get }
     var supportsRange: Bool { get }
+    var focusedValue: String? { get }
     func read() -> FieldState?
     func write(_ edit: FieldEdit, from original: FieldState) -> Bool
     func paste(_ text: String, replacing original: FieldState) -> (() -> Void)?
@@ -74,17 +75,21 @@ final class TextInsertion {
         -> Bool
     {
         let deadline = ContinuousClock.now + .milliseconds(500)
-        while let current = destination.read() {
-            if current == expected
-                || (final && expected.value != original.value && current.value == expected.value)
-            {
-                return true
+        repeat {
+            if final && expected.value != original.value {
+                guard let value = destination.focusedValue else { return false }
+                if value == expected.value { return true }
+                guard value == original.value else { return false }
+            } else {
+                guard let current = destination.read() else { return false }
+                if current == expected { return true }
+                guard current.value == original.value || current.value == expected.value else {
+                    return false
+                }
             }
-            guard current.value == original.value || current.value == expected.value,
-                ContinuousClock.now < deadline, !Task.isCancelled
-            else { return false }
+            guard !Task.isCancelled else { return false }
             do { try await Task.sleep(for: .milliseconds(15)) } catch { return false }
-        }
+        } while ContinuousClock.now < deadline
         return false
     }
 }
