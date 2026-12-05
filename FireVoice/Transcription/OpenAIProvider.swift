@@ -23,12 +23,14 @@ struct OpenAIProvider: TranscriptionProvider {
     let id = "openai"
     let name = "OpenAI · GPT Live Transcribe"
     let sampleRate = Double(OpenAIRealtime.sampleRate)
-    var readKey: @Sendable (String) throws -> String = ProviderKey.read(for:)
+    var readKey: @Sendable (String) async throws -> String = {
+        try await ProviderKey.shared.read(for: $0)
+    }
     var socket: (URLRequest) -> any OpenAIWebSocket = { URLSession.shared.webSocketTask(with: $0) }
 
     func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
         let config = try OpenAIRealtime.configuration(options)
-        let key = try await Task.detached { [readKey, id] in try readKey(id) }.value
+        let key = try await readKey(id)
         try Task.checkCancellation()
         guard !key.isEmpty else {
             throw DictationError("Add your OpenAI API key in Dictation settings.")

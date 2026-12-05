@@ -6,7 +6,7 @@ struct SonioxProvider: TranscriptionProvider {
     let sampleRate = 16000.0
 
     func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
-        let key = try await Task.detached { try ProviderKey.read(for: id) }.value
+        let key = try await ProviderKey.shared.read(for: id)
         try Task.checkCancellation()
         guard !key.isEmpty else { throw DictationError("Add your API key in Dictation settings.") }
         guard let url = URL(string: "wss://stt-rt.soniox.com/transcribe-websocket") else {

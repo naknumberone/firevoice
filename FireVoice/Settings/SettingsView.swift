@@ -26,7 +26,7 @@ struct SettingsView: View {
                                     Text(provider.name).tag(provider.id)
                                 }
                             }
-                            ProviderCredentials(providerID: settings.providerID)
+                            ProviderCredentials(providerID: settings.providerID, keys: .shared)
                                 .id(settings.providerID)
                         }
                         AccessSettings { controller.refreshKeyboard() }
@@ -42,26 +42,29 @@ struct SettingsView: View {
     }
 }
 
-private struct ProviderCredentials: View {
+struct ProviderCredentials: View {
     let providerID: String
+    let keys: ProviderKey
     @State private var key = ""
     @State private var message = ""
 
     var body: some View {
         SecureField("API key", text: $key)
-            .onAppear {
+            .task {
                 do {
-                    key = try ProviderKey.read(for: providerID)
+                    key = try await keys.read(for: providerID)
                 } catch { message = error.localizedDescription }
             }
         HStack {
             Text(message).foregroundStyle(.secondary)
             Spacer()
             Button("Save Key") {
-                do {
-                    try ProviderKey.save(key, for: providerID)
-                    message = "Saved"
-                } catch { message = error.localizedDescription }
+                Task {
+                    do {
+                        try await keys.save(key, for: providerID)
+                        message = "Saved"
+                    } catch { message = error.localizedDescription }
+                }
             }
         }
     }
