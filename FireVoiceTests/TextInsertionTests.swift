@@ -157,6 +157,24 @@ struct TextInsertionTests {
         #expect(field.pastes == 0)
     }
 
+    @Test func unreadableClipboardFormatPreservesTheOriginalItem() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let missing = NSPasteboard.PasteboardType("local.firevoice.test.unavailable")
+        let provider = UnavailablePasteboardData()
+        let item = NSPasteboardItem()
+        item.setString("original", forType: .string)
+        item.setDataProvider(provider, forTypes: [missing])
+        board.clearContents()
+        #expect(board.writeObjects([item]))
+        let generation = board.changeCount
+        #expect(PasteboardSwap("dictated", board: board) == nil)
+        #expect(board.changeCount == generation)
+        #expect(board.string(forType: .string) == "original")
+        #expect(board.types?.contains(missing) == true)
+        withExtendedLifetime(provider) {}
+    }
+
     @Test func pasteWorksWithAnEmptyClipboard() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -173,7 +191,8 @@ struct TextInsertionTests {
         defer { board.releaseGlobally() }
         let item = NSPasteboardItem()
         item.setString("original", forType: .string)
-        item.setData(Data([7, 8]), forType: .rtf)
+        let rtf = Data(#"{\rtf1\ansi original}"#.utf8)
+        item.setData(rtf, forType: .rtf)
         board.clearContents()
         #expect(board.writeObjects([item]))
         #expect(board.string(forType: .string) == "original")
@@ -185,7 +204,7 @@ struct TextInsertionTests {
         }
         swap.restore()
         #expect(board.string(forType: .string) == (changed ? "new copy" : "original"))
-        if !changed { #expect(board.data(forType: .rtf) == Data([7, 8])) }
+        if !changed { #expect(board.data(forType: .rtf) == rtf) }
     }
 
     @Test func finalReplacesEarlierDraftOnlyOnce() async throws {
@@ -315,4 +334,11 @@ private final class PasteEditor: NSObject, TextDestination {
         menu.addItem(edit)
         return menu
     }
+}
+
+private final class UnavailablePasteboardData: NSObject, NSPasteboardItemDataProvider {
+    func pasteboard(
+        _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+        provideDataForType type: NSPasteboard.PasteboardType
+    ) {}
 }

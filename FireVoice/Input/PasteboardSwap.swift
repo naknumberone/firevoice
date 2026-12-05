@@ -13,7 +13,7 @@ struct PasteboardSwap {
         for item in originals {
             let copy = NSPasteboardItem()
             for type in item.types {
-                if let data = item.data(forType: type), !copy.setData(data, forType: type) {
+                guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
                     return nil
                 }
             }
@@ -28,14 +28,15 @@ struct PasteboardSwap {
             if board.changeCount == ownedCount, !items.isEmpty { board.writeObjects(items) }
             return nil
         }
-        changeCount = board.changeCount
+        guard board.changeCount == ownedCount else { return nil }
+        changeCount = ownedCount
     }
 
     var ownsClipboard: Bool { board.changeCount == changeCount }
 
     func restore() {
         guard ownsClipboard else { return }
-        board.clearContents()
+        board.prepareForNewContents(with: .currentHostOnly)
         if !previous.isEmpty { board.writeObjects(previous) }
     }
 }
