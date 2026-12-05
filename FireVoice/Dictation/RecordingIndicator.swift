@@ -4,7 +4,7 @@ import QuartzCore
 @MainActor
 final class RecordingIndicator: NSView {
     static let size = NSSize(width: 46, height: 18)
-    private let ember = CAGradientLayer()
+    private let flame = NSImageView(frame: NSRect(x: 0, y: 1, width: 16, height: 16))
     private let bars = (0..<5).map { _ in CALayer() }
     private var levels = [CGFloat](repeating: 0, count: 5)
     private weak var meter: MicrophoneMeter?
@@ -16,21 +16,12 @@ final class RecordingIndicator: NSView {
         wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        ember.frame = CGRect(x: 0.5, y: 3.5, width: 11, height: 11)
-        ember.cornerRadius = 5.5
-        ember.masksToBounds = true
-        ember.type = .radial
-        ember.startPoint = CGPoint(x: 0.35, y: 0.70)
-        ember.endPoint = CGPoint(x: 1.05, y: 0.12)
-        ember.colors = [
-            NSColor(srgbRed: 1, green: 0.69, blue: 0.53, alpha: 1).cgColor,
-            NSColor(srgbRed: 1, green: 0.24, blue: 0.20, alpha: 1).cgColor,
-            NSColor(srgbRed: 0.76, green: 0.09, blue: 0.13, alpha: 1).cgColor
-        ]
-        ember.locations = [0, 0.53, 1]
-        ember.borderWidth = 0.5
-        ember.borderColor = NSColor.white.withAlphaComponent(0.35).cgColor
-        layer?.addSublayer(ember)
+        flame.image = NSImage(systemSymbolName: "flame.circle.fill", accessibilityDescription: nil)
+        flame.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        flame.contentTintColor = NSColor(srgbRed: 1, green: 0.57, blue: 0.29, alpha: 1)
+        flame.imageScaling = .scaleProportionallyUpOrDown
+        flame.setAccessibilityElement(false)
+        addSubview(flame)
         for (index, bar) in bars.enumerated() {
             bar.position = CGPoint(x: 20 + CGFloat(index) * 5.7, y: 9)
             bar.cornerRadius = 1.65
@@ -51,7 +42,7 @@ final class RecordingIndicator: NSView {
             drawBars(animated: false)
         }
         setAccessibilityLabel(next == nil ? "Processing" : "Recording")
-        ember.opacity = next == nil ? 0.45 : 1
+        flame.alphaValue = next == nil ? 0.45 : 1
         guard changed else { return }
         observation?.cancel()
         observation = nil

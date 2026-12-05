@@ -93,7 +93,7 @@ struct TranscriptRevealTests {
         let surface = TranscriptSurface(frame: .zero)
         defer { surface.clear() }
         let meter = MicrophoneMeter()
-        let content = DictationContent.recording("", meter)
+        let content = DictationContent.recording(meter)
         let size = surface.update(content, limit: 360, reduceMotion: false)
         #expect(size == NSSize(width: 62, height: 26))
         let indicator = try #require(
@@ -109,15 +109,15 @@ struct TranscriptRevealTests {
         }
         #expect(lastBar.bounds.height > restingHeight)
 
-        let processing = surface.update(.processing(""), limit: 360, reduceMotion: false)
+        let processing = surface.update(.processing, limit: 360, reduceMotion: false)
         #expect(processing == size)
         #expect(scroll.isHidden && !indicator.isHidden)
         #expect(lastBar.bounds.height == restingHeight)
 
         let reduced = surface.update(
-            .recording("Swift", MicrophoneMeter()), limit: 360,
+            .livePreview("Swift"), limit: 360,
             reduceMotion: true, reduceTransparency: true)
-        #expect(reduced.width > size.width && reduced.width < 120)
+        #expect(reduced.width < size.width)
         #expect(!scroll.isHidden)
         let editor = try #require(scroll.documentView as? NSTextView)
         let font = try #require(

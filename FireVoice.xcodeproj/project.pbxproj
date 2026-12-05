@@ -7,6 +7,7 @@
 
 /* Begin PBXBuildFile section */
 		D10000000000000000000001 = {isa = PBXBuildFile; productRef = D10000000000000000000002; };
+		A20000000000000000000001 = {isa = PBXBuildFile; productRef = A20000000000000000000002; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -14,6 +15,12 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (D10000000000000000000001 /* KeyboardShortcuts */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A20000000000000000000003 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A20000000000000000000001 /* SnapshotTesting */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -24,6 +31,11 @@
 			repositoryURL = "https://github.com/sindresorhus/KeyboardShortcuts";
 			requirement = { kind = upToNextMajorVersion; minimumVersion = 3.1.0; };
 		};
+		A20000000000000000000004 = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-snapshot-testing";
+			requirement = { kind = upToNextMajorVersion; minimumVersion = 1.18.0; };
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -31,6 +43,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D10000000000000000000004;
 			productName = KeyboardShortcuts;
+		};
+		A20000000000000000000002 = {
+			isa = XCSwiftPackageProductDependency;
+			package = A20000000000000000000004;
+			productName = SnapshotTesting;
 		};
 /* End XCSwiftPackageProductDependency section */
 
@@ -69,7 +86,8 @@
 		B10000000000000000000003 /* FireVoiceTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = B10000000000000000000004;
-			buildPhases = (B10000000000000000000005 /* Sources */);
+			buildPhases = (B10000000000000000000005 /* Sources */, A20000000000000000000003 /* Frameworks */);
+			packageProductDependencies = (A20000000000000000000002 /* SnapshotTesting */);
 			buildRules = ();
 			dependencies = (B10000000000000000000006 /* FireVoice */);
 			fileSystemSynchronizedGroups = (B10000000000000000000002 /* FireVoiceTests */);
@@ -102,7 +120,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (en, Base);
 			mainGroup = F10000000000000000000002;
-			packageReferences = (D10000000000000000000004 /* KeyboardShortcuts */);
+			packageReferences = (D10000000000000000000004 /* KeyboardShortcuts */, A20000000000000000000004 /* swift-snapshot-testing */);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F10000000000000000000003 /* Products */;
 			projectDirPath = "";

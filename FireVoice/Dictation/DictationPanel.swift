@@ -2,23 +2,23 @@ import AppKit
 import QuartzCore
 
 enum DictationContent {
-    case recording(String, MicrophoneMeter)
-    case processing(String)
+    case recording(MicrophoneMeter)
+    case processing
+    case livePreview(String)
     case transcript(String)
     case message(String)
 
     var text: String {
         switch self {
-        case .recording(let text, _), .processing(let text), .transcript(let text),
-            .message(let text):
-            text
+        case .recording, .processing: ""
+        case .livePreview(let text), .transcript(let text), .message(let text): text
         }
     }
 
     var hasIndicator: Bool {
         switch self {
         case .recording, .processing: true
-        case .transcript, .message: false
+        case .livePreview, .transcript, .message: false
         }
     }
 }
@@ -62,7 +62,11 @@ final class DictationPanel: DictationPresenting {
             content, limit: min(360, max(80, frame.width - 32)),
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
-        panel.ignoresMouseEvents = content.hasIndicator
+        panel.ignoresMouseEvents =
+            switch content {
+            case .recording, .processing, .livePreview: true
+            case .transcript, .message: false
+            }
         let rect = NSRect(
             x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 36,
             width: size.width, height: size.height)
@@ -137,13 +141,13 @@ final class TranscriptSurface: NSView {
         let text = content.text
         let animatingWords: Bool
         switch content {
-        case .recording(_, let meter):
+        case .recording(let meter):
             indicator.display(meter: meter, reduceMotion: reduceMotion)
-            animatingWords = true
+            animatingWords = false
         case .processing:
             indicator.display(meter: nil, reduceMotion: reduceMotion)
-            animatingWords = true
-        case .transcript, .message:
+            animatingWords = false
+        case .livePreview, .transcript, .message:
             if !indicator.isHidden { indicator.clear() }
             if case .message = content { animatingWords = false } else { animatingWords = true }
         }
@@ -155,13 +159,13 @@ final class TranscriptSurface: NSView {
         indicator.isHidden = !content.hasIndicator
         let padding: CGFloat = 8
         let hasText = !text.allSatisfy(\.isWhitespace)
-        let leading = content.hasIndicator ? RecordingIndicator.size.width + (hasText ? 7 : 0) : 0
-        let available = max(1, limit - 2 * padding - leading)
-        let textSize = layoutText(text, width: available)
-        let viewport = hasText ? min(textSize.height, content.hasIndicator ? 52 : 104) : 0
-        let height = max(content.hasIndicator ? RecordingIndicator.size.height : 0, viewport) + 8
-        let size = NSSize(
-            width: 2 * padding + leading + (hasText ? textSize.width : 0), height: height)
+        let textSize = hasText ? layoutText(text, width: max(1, limit - 2 * padding)) : .zero
+        let viewport = min(textSize.height, 104)
+        let contentSize =
+            content.hasIndicator
+            ? RecordingIndicator.size : NSSize(width: textSize.width, height: viewport)
+        let height = contentSize.height + 8
+        let size = NSSize(width: 2 * padding + contentSize.width, height: height)
         setFrameSize(size)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -177,7 +181,7 @@ final class TranscriptSurface: NSView {
         scroll.isHidden = !hasText
         if hasText {
             scroll.frame = NSRect(
-                x: padding + leading, y: floor((height - viewport) / 2),
+                x: padding, y: floor((height - viewport) / 2),
                 width: textSize.width, height: viewport)
             textView.frame = NSRect(origin: .zero, size: textSize)
             scroll.contentView.scroll(to: NSPoint(x: 0, y: textSize.height - viewport))

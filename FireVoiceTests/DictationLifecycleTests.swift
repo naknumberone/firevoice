@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import Testing
 
@@ -91,6 +92,8 @@ struct DictationLifecycleTests {
             })
         controller.handle(.arm)
         controller.handle(.hold)
+        session.output.continuation.yield(.preview("Private spoken"))
+        await wait { panel.text == "Private spoken" }
         controller.handle(.finish)
         await session.untilAudioEnds()
         session.output.continuation.yield(.final(text))
@@ -188,7 +191,9 @@ struct DictationLifecycleTests {
     }
 
     @Test(arguments: [false, true])
-    func escapeCancelsVisibleDictationIncludingAPendingFinal(finishing: Bool) async throws {
+    func escapeCancelsLiveDictationBeforeAnyWordsIncludingAPendingFinal(finishing: Bool)
+        async throws
+    {
         let session = MemorySession()
         session.sendFinal = false
         let field = FakeDestination()
@@ -206,12 +211,15 @@ struct DictationLifecycleTests {
             controller.handle(.finish)
             await session.untilAudioEnds()
         }
-        #expect(panel.isVisible)
-        #expect(panel.text.isEmpty)
-        controller.handle(.dismiss)
         #expect(!panel.isVisible)
-        session.output.continuation.yield(.final("late"))
+        #expect(panel.text.isEmpty)
+        let escape = try #require(
+            CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Escape), keyDown: true))
+        escape.flags = []
+        #expect(controller.keyboard.consume(.keyDown, escape))
+        #expect(!panel.isVisible)
         await session.untilCancelled()
+        session.output.continuation.yield(.final("late"))
         #expect(field.writes == 0)
         #expect(!panel.isVisible)
     }
@@ -347,7 +355,7 @@ extension DictationLifecycleTests {
 }
 
 @MainActor
-private final class StubProvider: TranscriptionProvider {
+final class StubProvider: TranscriptionProvider {
     let id = "soniox"
     let name = "Fixture"
     let sampleRate = 16000.0

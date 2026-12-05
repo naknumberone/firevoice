@@ -20,9 +20,15 @@ final class DictationController {
         var receivedPreview = false
         var handsFree = false
         var stopping = false
-        var presentation: DictationContent {
-            stopping ? .processing(preview) : .recording(preview, microphone.meter)
+        var usesLive: Bool { livePolicy.usesLive(handsFree: handsFree) }
+
+        var presentation: DictationContent? {
+            if usesLive {
+                return preview.allSatisfy(\.isWhitespace) ? nil : .livePreview(preview)
+            }
+            return stopping ? .processing : .recording(microphone.meter)
         }
+
         init(
             provider: any TranscriptionProvider, livePolicy: LivePolicy, terms: [String],
             input: any MicrophoneInput,
@@ -48,7 +54,7 @@ final class DictationController {
     private(set) var recoverableText = ""
     lazy var keyboard = ActivationMonitor(
         settings: settings, trace: trace, secureInput: secureInput,
-        canDismiss: { [weak self] in self?.panel.isVisible == true },
+        canDismiss: { [weak self] in self?.attempt != nil || self?.panel.isVisible == true },
         onAction: { [weak self] in self?.handle($0) })
 
     private var configurationChanges: AnyCancellable?
@@ -78,20 +84,6 @@ final class DictationController {
         self.secureInput = secureInput
         makeMicrophone = microphone
         captureInsertion = insertion
-    }
-
-    @discardableResult
-    func refreshKeyboard() -> ActivationMonitor.Mode {
-        guard inputAvailable,
-            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
-        else {
-            return .unavailable
-        }
-        if configurationChanges == nil {
-            configurationChanges = settings.$binding.combineLatest(settings.$recordingBinding)
-                .dropFirst().sink { [weak self] _ in self?.keyboard.reset() }
-        }
-        return keyboard.install()
     }
 
     func handle(_ action: ActivationGesture.Action) {
@@ -158,14 +150,13 @@ final class DictationController {
         }
         guard let current = attempt else { return }
         current.handsFree = handsFree
-        panel.show(current.presentation)
+        present(current)
         guard let audio = current.audio else {
             fail(current.captureError ?? DictationError("Microphone unavailable."))
             return
         }
-        let live = current.livePolicy.usesLive(handsFree: handsFree)
         if let run = current.run {
-            if live { run.enableLive() }
+            if current.usesLive { run.enableLive() }
             return
         }
         let id = current.id
@@ -181,7 +172,7 @@ final class DictationController {
         let provider = current.provider
         let options = current.options
         let input: TranscriptionRun.Input =
-            live
+            current.usesLive
             ? .live
             : .recorded(sampleRate: provider.sampleRate) { file in
                 try await provider.transcribe(file: file, options: options)
@@ -195,7 +186,15 @@ final class DictationController {
         current.run?.expectFinal()
         current.microphone.stop()
         current.trace.record("audio.stopped")
-        panel.show(current.presentation)
+        present(current)
+    }
+
+    private func present(_ current: Attempt) {
+        if let content = current.presentation {
+            panel.show(content)
+        } else {
+            panel.hide()
+        }
     }
 
     private func preview(_ text: String) {
@@ -205,7 +204,7 @@ final class DictationController {
             attempt.trace.record("provider.firstPreview")
         }
         attempt.preview = text
-        panel.show(attempt.presentation)
+        present(attempt)
         if attempt.handsFree { attempt.insertion?.preview(text) }
     }
 
@@ -271,6 +270,20 @@ final class DictationController {
 }
 
 extension DictationController {
+    @discardableResult
+    func refreshKeyboard() -> ActivationMonitor.Mode {
+        guard inputAvailable,
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        else {
+            return .unavailable
+        }
+        if configurationChanges == nil {
+            configurationChanges = settings.$binding.combineLatest(settings.$recordingBinding)
+                .dropFirst().sink { [weak self] _ in self?.keyboard.reset() }
+        }
+        return keyboard.install()
+    }
+
     func startInput(keys: ProviderKey = .shared) {
         guard self.keys == nil else { return }
         self.keys = keys
