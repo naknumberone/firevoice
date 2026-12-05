@@ -31,14 +31,18 @@ final class ActivationMonitor {
     private var hiddenKeys: Set<UInt16> = []
     private let settings: VoiceSettings
     private let trace: DictationTrace
+    private let secureInput: () -> Bool
+    private var protectedInput = false
     private let canDismiss: () -> Bool
     private let onAction: (ActivationGesture.Action) -> Void
 
     init(
         settings: VoiceSettings, trace: DictationTrace = .standard,
+        secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
         canDismiss: @escaping () -> Bool,
         onAction: @escaping (ActivationGesture.Action) -> Void
     ) {
+        self.secureInput = secureInput
         self.trace = trace
         self.settings = settings
         self.canDismiss = canDismiss
@@ -107,22 +111,27 @@ final class ActivationMonitor {
     }
 
     func reset() {
+        clearGesture()
+        onAction(.cancel)
+    }
+
+    private func clearGesture() {
         generation &+= 1
         timer?.cancel()
         gesture = ActivationGesture()
         down = false
         hiddenKeys.removeAll()
-        onAction(.cancel)
     }
 
     func consume(_ type: CGEventType, _ event: CGEvent, canSuppress: Bool) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            trace.record("shortcut.tapDisabled")
-            reset()
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            trace.record(
+                type == .tapDisabledByTimeout ? "shortcut.timeout" : "shortcut.disabledByUser")
+            clearGesture()
+            enqueue([.dismiss])
             return false
         }
-        guard !settings.recordingBinding else { return false }
+        guard !settings.recordingBinding, acceptsInput() else { return false }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyUp, hiddenKeys.remove(code) != nil {
             return true
@@ -136,7 +145,7 @@ final class ActivationMonitor {
             timer?.cancel()
             gesture = ActivationGesture()
             if canSuppress { hiddenKeys.insert(code) }
-            onAction(.dismiss)
+            enqueue([.dismiss])
             return canSuppress
         }
         if let consumed = activation(type, event, code, canSuppress: canSuppress) {
@@ -152,6 +161,28 @@ final class ActivationMonitor {
             process(.chord, at: Double(event.timestamp) / 1e9)
         }
         return false
+    }
+
+    private func acceptsInput() -> Bool {
+        guard secureInput() else {
+            protectedInput = false
+            return true
+        }
+        if !protectedInput {
+            protectedInput = true
+            clearGesture()
+            enqueue([.dismiss])
+        }
+        return false
+    }
+
+    private func enqueue(_ actions: [ActivationGesture.Action]) {
+        let epoch = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, generation == epoch else { return }
+            if actions != [.dismiss], !acceptsInput() { return }
+            actions.forEach(onAction)
+        }
     }
 
     private func isDismissGesture(_ flags: CGEventFlags) -> Bool {
@@ -218,13 +249,7 @@ final class ActivationMonitor {
             trace.record(input == .down ? "shortcut.down" : "shortcut.release")
         }
         let actions = gesture.handle(input, at: now)
-        if !actions.isEmpty {
-            let epoch = generation
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation == epoch else { return }
-                actions.forEach(self.onAction)
-            }
-        }
+        if !actions.isEmpty { enqueue(actions) }
         timer?.cancel()
         if let deadline = gesture.deadline {
             timer = Task {

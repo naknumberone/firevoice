@@ -7,6 +7,38 @@ import Testing
 
 @MainActor
 struct ActivationMonitorTests {
+    @Test func protectedInputPassesThroughAndInvalidatesQueuedActivation() async throws {
+        let input = try Fixture()
+        try input.flag(kVK_Option, UInt64(NX_DEVICELALTKEYMASK), at: 0)
+        input.secure = true
+        await input.drain()
+        #expect(!input.actions.contains(.arm))
+        input.panelVisible = true
+        #expect(try !input.key(kVK_Escape, .keyDown, [], at: 0.1, canSuppress: true))
+        input.settings.binding = .shortcut(
+            code: UInt16(kVK_ANSI_D),
+            modifiers: CGEventFlags.maskControl.rawValue, label: "⌃D")
+        #expect(try !input.key(kVK_ANSI_D, .keyDown, .maskControl, at: 0.2, canSuppress: true))
+        _ = try input.key(kVK_ANSI_D, .keyUp, [], at: 0.3, canSuppress: true)
+        input.secure = false
+        _ = try input.key(kVK_ANSI_D, .keyDown, .maskControl, at: 1, canSuppress: true)
+        await input.drain()
+        #expect(input.actions.filter { $0 == .arm }.count == 1)
+    }
+
+    @Test(arguments: [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput])
+    func disabledTapInvalidatesPendingActionsAndReturnsBeforeCleanup(_ type: CGEventType)
+        async throws
+    {
+        let input = try Fixture()
+        try input.flag(kVK_Option, UInt64(NX_DEVICELALTKEYMASK), at: 0)
+        let event = try #require(CGEvent(source: nil))
+        #expect(!input.input.consume(type, event, canSuppress: true))
+        #expect(input.actions.isEmpty)
+        await input.drain()
+        #expect(input.actions == [.dismiss])
+    }
+
     @Test func listenerRetriesAfterPermissionGrantAndKeepsWorkingDuringUpgrade() {
         var attempts: [CGEventTapOptions] = []
         var mode = ActivationMonitor.Mode.unavailable
@@ -194,8 +226,10 @@ private final class Fixture {
     let origin = ProcessInfo.processInfo.systemUptime
     var actions: [ActivationGesture.Action] = []
     var panelVisible = false
+    var secure = false
     lazy var input = ActivationMonitor(
-        settings: settings, canDismiss: { [weak self] in self?.panelVisible == true },
+        settings: settings, secureInput: { [weak self] in self?.secure ?? true },
+        canDismiss: { [weak self] in self?.panelVisible == true },
         onAction: { [weak self] in self?.actions.append($0) })
 
     init() throws {
