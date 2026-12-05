@@ -15,6 +15,7 @@ protocol TranscriptionProvider {
     var id: String { get }
     var name: String { get }
     var sampleRate: Double { get }
+    func transcribe(file: URL, options: TranscriptionOptions) async throws -> String
     func start(options: TranscriptionOptions) async throws -> any TranscriptionSession
 }
 

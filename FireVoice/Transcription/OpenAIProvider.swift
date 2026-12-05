@@ -21,20 +21,42 @@ extension OpenAIWebSocket {
 
 struct OpenAIProvider: TranscriptionProvider {
     let id = "openai"
-    let name = "OpenAI · GPT Live Transcribe"
+    let name = "OpenAI"
     let sampleRate = Double(OpenAIRealtime.sampleRate)
     var readKey: @Sendable (String) async throws -> String = {
         try await ProviderKey.shared.read(for: $0)
     }
     var socket: (URLRequest) -> any OpenAIWebSocket = { URLSession.shared.webSocketTask(with: $0) }
 
-    func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
-        let config = try OpenAIRealtime.configuration(options)
+    var http = TranscriptionHTTP()
+
+    private func apiKey() async throws -> String {
         let key = try await readKey(id)
         try Task.checkCancellation()
         guard !key.isEmpty else {
             throw DictationError("Add your OpenAI API key in Dictation settings.")
         }
+        return key
+    }
+
+    func transcribe(file: URL, options: TranscriptionOptions) async throws -> String {
+        try options.validateOpenAIKeywords()
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        if let size, size > 25_000_000 {
+            throw DictationError("The recording exceeds OpenAI’s 25 MB file limit.")
+        }
+        let key = try await apiKey()
+        let request = try TranscriptionHTTP.request(
+            "https://api.openai.com/v1/audio/transcriptions", key: key, method: "POST")
+        let fields = [("model", "gpt-transcribe")] + options.languages.map { ("languages[]", $0) }
+            + options.terms.map { ("keywords[]", $0) }
+        let data = try await http.upload(file, fields: fields, request: request)
+        return try JSONDecoder().decode(RecordedTranscript.self, from: data).text
+    }
+
+    func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
+        let config = try OpenAIRealtime.configuration(options)
+        let key = try await apiKey()
         guard let url = URL(string: "wss://api.openai.com/v1/realtime?intent=transcription") else {
             throw URLError(.badURL)
         }

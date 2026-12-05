@@ -5,10 +5,18 @@ struct SonioxProvider: TranscriptionProvider {
     let name = "Soniox"
     let sampleRate = 16000.0
 
-    func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
-        let key = try await ProviderKey.shared.read(for: id)
+    var readKey: @Sendable (String) async throws -> String = { try await ProviderKey.shared.read(for: $0) }
+    var http = TranscriptionHTTP()
+
+    func apiKey() async throws -> String {
+        let key = try await readKey(id)
         try Task.checkCancellation()
         guard !key.isEmpty else { throw DictationError("Add your API key in Dictation settings.") }
+        return key
+    }
+
+    func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
+        let key = try await apiKey()
         guard let url = URL(string: "wss://stt-rt.soniox.com/transcribe-websocket") else {
             throw URLError(.badURL)
         }

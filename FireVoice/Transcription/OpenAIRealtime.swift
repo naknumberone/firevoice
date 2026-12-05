@@ -4,13 +4,7 @@ enum OpenAIRealtime {
     static let sampleRate = 24_000
 
     static func configuration(_ options: TranscriptionOptions) throws -> String {
-        if let term = options.terms.first(where: {
-            $0.rangeOfCharacter(from: CharacterSet(charactersIn: "<>\r\n")) != nil
-        }) {
-            throw DictationError(
-                "Edit “\(term)” in Dictionary. OpenAI keywords cannot contain line breaks or angle brackets."
-            )
-        }
+        try options.validateOpenAIKeywords()
         var transcription: [String: Any] = [
             "model": "gpt-live-transcribe", "languages": options.languages
         ]
@@ -95,5 +89,17 @@ struct OpenAITranscript {
         }
         previewID = id
         return nil
+    }
+}
+
+extension TranscriptionOptions {
+    func validateOpenAIKeywords() throws {
+        if let term = terms.first(where: {
+            $0.rangeOfCharacter(from: CharacterSet(charactersIn: "<>\r\n")) != nil
+        }) {
+            throw DictationError(
+                "Edit “\(term)” in Dictionary. OpenAI keywords cannot contain line breaks or angle brackets."
+            )
+        }
     }
 }

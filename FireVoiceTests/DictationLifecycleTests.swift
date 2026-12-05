@@ -319,6 +319,12 @@ private final class StubProvider: TranscriptionProvider {
     var sessions: [MemorySession]
     init(sessions: [MemorySession]) { self.sessions = sessions }
     convenience init(session: MemorySession) { self.init(sessions: [session]) }
+    var transcribeFile: (URL, TranscriptionOptions) async throws -> String = { _, _ in
+        throw DictationError("Unexpected recorded transcription")
+    }
+    func transcribe(file: URL, options: TranscriptionOptions) async throws -> String {
+        try await transcribeFile(file, options)
+    }
     func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
         guard !sessions.isEmpty else { throw DictationError("Unexpected session") }
         return sessions.removeFirst()
