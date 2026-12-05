@@ -50,6 +50,26 @@ final class AccessibilityDestination: TextDestination {
         document = Self.attribute(window, kAXDocumentAttribute) as? String
     }
 
+    private lazy var pasteItem: AXUIElement? = {
+        let item = Self.pasteMenuItem(in: app)
+        if item == nil { trace.record("paste.commandMissing") }
+        return item
+    }()
+    var supportsPaste: Bool { pasteItem != nil }
+
+    private(set) lazy var supportsInlineEdits: Bool = {
+        guard supportsWriting, settable(kAXSelectedTextRangeAttribute) else { return false }
+        var ancestor: AXUIElement? = field
+        var visited = Set<AXUIElement>()
+        while let node = ancestor, visited.insert(node).inserted {
+            if CFEqual(node, window) { return true }
+            guard let role = Self.attribute(node, kAXRoleAttribute) as? String, role != "AXWebArea"
+            else { break }
+            ancestor = Self.element(node, kAXParentAttribute)
+        }
+        return false
+    }()
+
     var supportsWriting: Bool { settable(kAXSelectedTextAttribute) }
 
     var focusedValue: String? {
@@ -129,15 +149,22 @@ final class AccessibilityDestination: TextDestination {
     }
 
     func paste(_ text: String, replacing original: FieldState) -> (() -> Void)? {
-        guard let item = pasteMenuItem() else {
+        guard let item = pasteItem else {
             trace.record("paste.commandMissing")
             return nil
         }
-        guard read() == original else {
+        return Self.submitPaste(text, using: item, trace: trace) { read() == original }
+    }
+
+    static func submitPaste(
+        _ text: String, using item: AXUIElement, board: NSPasteboard = .general,
+        trace: DictationTrace, targetIsCurrent: () -> Bool
+    ) -> (() -> Void)? {
+        guard targetIsCurrent() else {
             trace.record("paste.editorChanged")
             return nil
         }
-        guard let swap = PasteboardSwap(text) else {
+        guard let swap = PasteboardSwap(text, board: board) else {
             trace.record("paste.clipboardUnavailable")
             return nil
         }
@@ -146,7 +173,7 @@ final class AccessibilityDestination: TextDestination {
             swap.restore()
             return nil
         }
-        guard read() == original, swap.ownsClipboard else {
+        guard targetIsCurrent(), swap.ownsClipboard else {
             trace.record("paste.editorOrClipboardChanged")
             swap.restore()
             return nil
@@ -160,7 +187,7 @@ final class AccessibilityDestination: TextDestination {
         return swap.restore
     }
 
-    private func pasteMenuItem() -> AXUIElement? {
+    static func pasteMenuItem(in app: AXUIElement) -> AXUIElement? {
         guard let bar = Self.element(app, kAXMenuBarAttribute) else { return nil }
         func children(_ element: AXUIElement) -> [AXUIElement] {
             Self.attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
@@ -181,8 +208,6 @@ final class AccessibilityDestination: TextDestination {
         }
         return nil
     }
-
-    var supportsRange: Bool { settable(kAXSelectedTextRangeAttribute) }
 
     private func set(_ key: String, _ value: CFTypeRef) -> Bool {
         let status = AXUIElementSetAttributeValue(field, key as CFString, value)

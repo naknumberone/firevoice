@@ -3,7 +3,8 @@ import Foundation
 @MainActor
 protocol TextDestination: AnyObject {
     var supportsWriting: Bool { get }
-    var supportsRange: Bool { get }
+    var supportsInlineEdits: Bool { get }
+    var supportsPaste: Bool { get }
     var focusedValue: String? { get }
     func read() -> FieldState?
     func write(_ edit: FieldEdit, from original: FieldState) -> Bool
@@ -41,7 +42,7 @@ final class TextInsertion {
             return false
         }
         pendingFrom = nil
-        guard destination.supportsWriting, destination.supportsRange,
+        guard destination.supportsInlineEdits,
             let edit = range.edit(field: before, text: text, final: false)
         else { return false }
         if before == edit.after { return true }
@@ -89,22 +90,22 @@ final class TextInsertion {
 
     private func deliver(_ edit: FieldEdit, from before: FieldState) async -> Bool {
         var restoreClipboard: (() -> Void)?
-        if destination.supportsWriting {
+        if edit.range == before.range, destination.supportsPaste {
+            trace.record("delivery.method=paste")
+            guard let restore = destination.paste(edit.replacement, replacing: before) else {
+                return false
+            }
+            restoreClipboard = restore
+        } else {
+            guard destination.supportsWriting else {
+                trace.record("delivery.noEditingCommand")
+                return false
+            }
             trace.record("delivery.method=axSelectedText")
             guard destination.write(edit, from: before) else {
                 trace.record("delivery.writeFailed")
                 return false
             }
-        } else {
-            trace.record("delivery.method=paste")
-            guard edit.range == before.range else {
-                trace.record("paste.selectionChanged")
-                return false
-            }
-            guard let restore = destination.paste(edit.replacement, replacing: before) else {
-                return false
-            }
-            restoreClipboard = restore
         }
         guard await confirmed(edit.after, from: before, final: true) else {
             trace.record("delivery.notConfirmed")

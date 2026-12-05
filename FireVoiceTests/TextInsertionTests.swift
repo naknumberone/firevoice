@@ -110,6 +110,42 @@ struct TextInsertionTests {
         #expect(field.restores == 1)
     }
 
+    @Test(
+        .serialized, arguments: [NSRange(location: 2, length: 0), NSRange(location: 2, length: 3)])
+    func nativePasteDeliversDespiteAnIneffectiveAXSetter(selection: NSRange) async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("original clipboard", forType: .string)
+        let field = PasteEditor(board: board)
+        let previousMenu = NSApp.mainMenu
+        NSApp.mainMenu = field.menu()
+        defer { NSApp.mainMenu = previousMenu }
+        #expect(field.supportsPaste)
+        field.editor.string = "a old!"
+        field.editor.setSelectedRange(selection)
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(!insertion.preview("draft"))
+        #expect(await insertion.finish("Swift"))
+        #expect(field.editor.string == (selection.length == 0 ? "a Swiftold!" : "a Swift!"))
+        #expect(field.editor.selectedRange() == NSRange(location: 7, length: 0))
+        #expect(!(await insertion.finish("Swift")))
+        #expect(field.axWrites == 0)
+        #expect(field.pasteActions == 1)
+        #expect(board.string(forType: .string) == "original clipboard")
+    }
+
+    @Test func unconfirmedPasteNeverTriggersASecondWrite() async throws {
+        let field = FakeDestination()
+        field.allowsPaste = true
+        field.ignoresPaste = true
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(!(await insertion.finish("once")))
+        #expect(!(await insertion.finish("once")))
+        #expect(field.pastes == 1)
+        #expect(field.writes == 0)
+    }
+
     @Test func delayedEditorAcknowledgmentDoesNotDuplicateTextOrLoseTheFinal() async throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
@@ -189,17 +225,21 @@ final class FakeDestination: TextDestination {
     var state: FieldState? = FieldState(value: "", range: NSRange(location: 0, length: 0))
     var supportsWriting = true
     var supportsRange = true
+    var supportsInlineEdits: Bool { supportsRange && supportsWriting }
+    var supportsPaste: Bool { allowsPaste }
     var writeResult = true
     var writes = 0
     var pastes = 0
     var restores = 0
     var losesCaretAfterPaste = false
     var allowsPaste = false
+    var ignoresPaste = false
     var delayed = false
 
     func paste(_ text: String, replacing original: FieldState) -> (() -> Void)? {
         guard allowsPaste, state == original else { return nil }
         pastes += 1
+        if ignoresPaste { return { self.restores += 1 } }
         let result = (original.value as NSString).replacingCharacters(
             in: original.range, with: text)
         state = FieldState(
@@ -222,5 +262,57 @@ final class FakeDestination: TextDestination {
             state = edit.after
         }
         return true
+    }
+}
+
+@MainActor
+private final class PasteEditor: NSObject, TextDestination {
+    let editor = NSTextView()
+    let board: NSPasteboard
+    let supportsWriting = true
+    let supportsInlineEdits = false
+    private lazy var pasteItem = AccessibilityDestination.pasteMenuItem(
+        in: AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier))
+    var supportsPaste: Bool { pasteItem != nil }
+    var axWrites = 0
+    var pasteActions = 0
+
+    init(board: NSPasteboard) { self.board = board }
+
+    var focusedValue: String? { editor.string }
+    func read() -> FieldState? {
+        FieldState(value: editor.string, range: editor.selectedRange())
+    }
+    func write(_ edit: FieldEdit, from original: FieldState) -> Bool {
+        axWrites += 1
+        return true
+    }
+    func paste(_ text: String, replacing original: FieldState) -> (() -> Void)? {
+        guard let pasteItem else { return nil }
+        return AccessibilityDestination.submitPaste(
+            text, using: pasteItem, board: board, trace: .standard
+        ) {
+            self.read() == original
+        }
+    }
+
+    @objc private func paste(_ sender: Any?) {
+        pasteActions += 1
+        _ = editor.readSelection(from: board)
+    }
+
+    func menu() -> NSMenu {
+        let menu = NSMenu(title: "Test")
+        menu.addItem(withTitle: "Test", action: nil, keyEquivalent: "").submenu = NSMenu()
+        let edit = NSMenuItem(title: "Правка", action: nil, keyEquivalent: "")
+        let commands = NSMenu(title: edit.title)
+        commands.autoenablesItems = false
+        commands.addItem(
+            withTitle: "Копировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        commands.addItem(withTitle: "Вставить", action: #selector(paste(_:)), keyEquivalent: "v")
+            .target = self
+        edit.submenu = commands
+        menu.addItem(edit)
+        return menu
     }
 }
