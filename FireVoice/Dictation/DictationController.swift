@@ -11,6 +11,7 @@ final class DictationController {
         var audio: AsyncThrowingStream<Data, Error>?
         var captureError: Error?
         var run: StreamRun?
+        let insertion = AccessibilityDestination().flatMap { TextInsertion(destination: $0) }
         var handsFree = false
         var stopping = false
         init(provider: any TranscriptionProvider, terms: [String]) {
@@ -105,15 +106,19 @@ final class DictationController {
         panel.display.status = "Finishing…"
     }
 
-    private func preview(_ text: String) { panel.display.text = text }
+    private func preview(_ text: String) {
+        panel.display.text = text
+        if let attempt, attempt.handsFree { _ = attempt.insertion?.apply(text, final: false) }
+    }
 
     private func complete(_ text: String) {
+        let inserted = attempt?.insertion?.apply(text, final: true) == true
         attempt = nil
         panel.display.text = text
         panel.display.status = "Transcript"
         panel.display.finished = true
         recoverableText = text
-        if text.isEmpty { panel.hide() }
+        if text.isEmpty || inserted { panel.hide() }
     }
 
     private func fail(_ error: Error) {
