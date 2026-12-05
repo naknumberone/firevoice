@@ -79,6 +79,24 @@ struct ActivationMonitorTests {
         #expect(input.actions == [.arm, .hold, .finish])
     }
 
+    @Test func heldShortcutCannotRestartAfterReset() async throws {
+        let input = try Fixture()
+        let key = kVK_ANSI_D
+        input.settings.binding = .shortcut(
+            code: UInt16(key), modifiers: CGEventFlags.maskControl.rawValue, label: "⌃D")
+        #expect(try input.key(key, .keyDown, .maskControl, at: 0, canSuppress: true))
+        await input.drain()
+        input.input.reset()
+        #expect(
+            try input.key(key, .keyDown, .maskControl, at: 0.3, canSuppress: true, repeatKey: true))
+        _ = try input.key(key, .keyUp, [], at: 0.4, canSuppress: true)
+        await input.drain()
+        #expect(input.actions == [.arm, .cancel])
+        #expect(try input.key(key, .keyDown, .maskControl, at: 0.5, canSuppress: true))
+        await input.drain()
+        #expect(input.actions == [.arm, .cancel, .arm])
+    }
+
     @Test func delayedKeyEventsUsePhysicalHoldDuration() async throws {
         let input = try Fixture()
         let left = UInt64(NX_DEVICELALTKEYMASK)
@@ -201,12 +219,13 @@ private final class Fixture {
 
     func key(
         _ key: Int, _ type: CGEventType, _ flags: CGEventFlags, at seconds: Double,
-        canSuppress: Bool
+        canSuppress: Bool, repeatKey: Bool = false
     ) throws -> Bool {
         let event = try #require(
             CGEvent(
                 keyboardEventSource: nil, virtualKey: CGKeyCode(key),
                 keyDown: type == .keyDown))
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: repeatKey ? 1 : 0)
         event.flags = flags
         event.timestamp = UInt64((origin + seconds) * 1e9)
         return input.consume(type, event, canSuppress: canSuppress)

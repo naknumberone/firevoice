@@ -199,12 +199,11 @@ final class ActivationMonitor {
                 process(.release, at: Double(event.timestamp) / 1e9)
                 return canSuppress
             }
-            if type == .keyDown, down { return canSuppress }
-            if type == .keyDown,
-                event.flags.rawValue & Self.modifierMask == modifiers
-            {
-                down = true
-                process(.down, at: Double(event.timestamp) / 1e9)
+            if type == .keyDown, down || event.flags.rawValue & Self.modifierMask == modifiers {
+                if !down, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                    down = true
+                    process(.down, at: Double(event.timestamp) / 1e9)
+                }
                 return canSuppress
             }
         }
