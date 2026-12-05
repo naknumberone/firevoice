@@ -7,6 +7,44 @@ import Testing
 
 @MainActor
 struct ActivationMonitorTests {
+    @Test func listenerRetriesAfterPermissionGrantAndKeepsWorkingDuringUpgrade() {
+        var attempts: [CGEventTapOptions] = []
+        var mode = ActivationMonitor.Mode.unavailable
+        mode = mode.connect(accessibility: false, inputMonitoring: false) { option in
+            attempts.append(option)
+            return true
+        }
+        #expect(mode == .unavailable)
+        #expect(attempts.isEmpty)
+        mode = mode.connect(accessibility: false, inputMonitoring: true) { option in
+            attempts.append(option)
+            return option == .listenOnly
+        }
+        #expect(attempts == [.defaultTap, .listenOnly])
+        #expect(mode == .listenOnly)
+        attempts.removeAll()
+        mode = mode.connect(accessibility: true, inputMonitoring: true) { option in
+            attempts.append(option)
+            return false
+        }
+        #expect(attempts == [.defaultTap])
+        #expect(mode == .listenOnly)
+        mode = mode.connect(accessibility: true, inputMonitoring: true) { $0 == .defaultTap }
+        #expect(mode == .active)
+        mode = mode.connect(accessibility: true, inputMonitoring: true) { _ in
+            Issue.record("Reinstalled a working event tap")
+            return false
+        }
+        #expect(mode == .active)
+    }
+
+    @Test func failedAttachmentIsReportedEvenWhenPermissionIsGranted() {
+        let mode = ActivationMonitor.Mode.unavailable.connect(
+            accessibility: true, inputMonitoring: true
+        ) { _ in false }
+        #expect(mode == .unavailable)
+    }
+
     @Test func leftOptionWithOnlyGenericFlagsSupportsHoldAndDoubleTap() async throws {
         let input = try Fixture()
         let option = CGEventFlags.maskAlternate.rawValue

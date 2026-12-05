@@ -34,9 +34,19 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller.refreshKeyboard()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(frontmostAppChanged),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    }
+
+    @objc private func frontmostAppChanged(_ notification: Notification) {
+        if controller.keyboard.mode != .active { controller.refreshKeyboard() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { controller.refreshKeyboard() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ notification: Notification) { controller.shutdown() }
+    func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        controller.shutdown()
+    }
 }

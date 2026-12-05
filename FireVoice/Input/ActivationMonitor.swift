@@ -4,6 +4,20 @@ import IOKit.hidsystem
 
 @MainActor
 final class ActivationMonitor {
+    enum Mode {
+        case unavailable, listenOnly, active
+
+        func connect(
+            accessibility: Bool, inputMonitoring: Bool, attach: (CGEventTapOptions) -> Bool
+        ) -> Self {
+            guard accessibility || inputMonitoring else { return .unavailable }
+            if self == .active { return self }
+            if self == .unavailable || accessibility, attach(.defaultTap) { return .active }
+            if self == .listenOnly || attach(.listenOnly) { return .listenOnly }
+            return .unavailable
+        }
+    }
+
     private static let modifierMask = CGEventFlags([
         .maskCommand, .maskShift, .maskAlternate, .maskControl
     ]).rawValue
@@ -23,9 +37,22 @@ final class ActivationMonitor {
         self.onAction = onAction
     }
 
-    func install() {
-        if tap != nil, !activeTap, AXIsProcessTrusted() { stop() }
-        guard tap == nil else { return }
+    var mode: Mode {
+        guard let tap, CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap) else {
+            return .unavailable
+        }
+        return activeTap ? .active : .listenOnly
+    }
+
+    func install() -> Mode {
+        let next = mode.connect(
+            accessibility: AXIsProcessTrusted(), inputMonitoring: CGPreflightListenEventAccess(),
+            attach: attach)
+        if next == .unavailable, tap != nil { stop() }
+        return next
+    }
+
+    private func attach(_ options: CGEventTapOptions) -> Bool {
         let mask: CGEventMask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(0) {
             $0 | (1 << $1.rawValue)
         }
@@ -37,21 +64,28 @@ final class ActivationMonitor {
             }
             return consumed ? nil : Unmanaged.passUnretained(event)
         }
-        for mode: CGEventTapOptions in [.defaultTap, .listenOnly] {
-            guard
-                let port = CGEvent.tapCreate(
-                    tap: .cgSessionEventTap, place: .headInsertEventTap, options: mode,
-                    eventsOfInterest: mask, callback: callback,
-                    userInfo: Unmanaged.passUnretained(self).toOpaque()
-                )
-            else { continue }
-            tap = port
-            activeTap = mode == .defaultTap
-            source = CFMachPortCreateRunLoopSource(nil, port, 0)
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-            CGEvent.tapEnable(tap: port, enable: true)
-            break
+        guard
+            let port = CGEvent.tapCreate(
+                tap: .cgSessionEventTap, place: .headInsertEventTap, options: options,
+                eventsOfInterest: mask, callback: callback,
+                userInfo: Unmanaged.passUnretained(self).toOpaque())
+        else { return false }
+        guard let newSource = CFMachPortCreateRunLoopSource(nil, port, 0) else {
+            CFMachPortInvalidate(port)
+            return false
         }
+        CFRunLoopAddSource(CFRunLoopGetMain(), newSource, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        guard CGEvent.tapIsEnabled(tap: port) else {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), newSource, .commonModes)
+            CFMachPortInvalidate(port)
+            return false
+        }
+        if tap != nil { stop() }
+        tap = port
+        source = newSource
+        activeTap = options == .defaultTap
+        return true
     }
 
     func stop() {

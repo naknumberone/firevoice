@@ -1,14 +1,37 @@
 import AVFoundation
-import ApplicationServices
+@preconcurrency import ApplicationServices
 import SwiftUI
 
 struct AccessSettings: View {
-    let refreshKeyboard: () -> Void
+    let refreshKeyboard: () -> ActivationMonitor.Mode
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var accessibility = AXIsProcessTrusted()
+    @State private var inputMonitoring = CGPreflightListenEventAccess()
+    @State private var keyboard = ActivationMonitor.Mode.unavailable
 
     var body: some View {
         Section("Permissions") {
+            LabeledContent("Global shortcut") {
+                switch keyboard {
+                case .active: Label("Ready", systemImage: "checkmark")
+                case .listenOnly: Text("Listening only")
+                case .unavailable:
+                    Text("Unavailable")
+                    Button("Retry") { refresh() }
+                }
+            }
+            if keyboard == .unavailable {
+                LabeledContent("Input Monitoring") {
+                    if inputMonitoring {
+                        Image(systemName: "checkmark")
+                    } else {
+                        Button("Allow…") {
+                            if !CGRequestListenEventAccess() { openPrivacy("ListenEvent") }
+                            refresh()
+                        }
+                    }
+                }
+            }
             LabeledContent("Microphone") {
                 if microphone == .authorized {
                     Image(systemName: "checkmark")
@@ -29,7 +52,12 @@ struct AccessSettings: View {
                 if accessibility {
                     Image(systemName: "checkmark")
                 } else {
-                    Button("Open Settings…") { openPrivacy("Accessibility") }
+                    Button("Open Settings…") {
+                        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+                        openPrivacy("Accessibility")
+                        refresh()
+                    }
                 }
             }
         }
@@ -41,8 +69,9 @@ struct AccessSettings: View {
 
     private func refresh() {
         accessibility = AXIsProcessTrusted()
+        inputMonitoring = CGPreflightListenEventAccess()
         microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-        refreshKeyboard()
+        keyboard = refreshKeyboard()
     }
 
     private func openPrivacy(_ name: String) {

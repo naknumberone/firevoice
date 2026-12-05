@@ -50,15 +50,16 @@ final class DictationController {
         captureInsertion = insertion
     }
 
-    func refreshKeyboard() {
+    @discardableResult
+    func refreshKeyboard() -> ActivationMonitor.Mode {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
-            return
+            return .unavailable
         }
         if configurationChanges == nil {
             configurationChanges = settings.$binding.combineLatest(settings.$recordingBinding)
                 .dropFirst().sink { [weak self] _ in self?.keyboard.reset() }
         }
-        if AXIsProcessTrusted() || CGPreflightListenEventAccess() { keyboard.install() }
+        return keyboard.install()
     }
 
     func handle(_ action: ActivationGesture.Action) {
