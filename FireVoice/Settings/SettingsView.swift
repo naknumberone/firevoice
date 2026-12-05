@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var settings: VoiceSettings
+    let controller: DictationController
     @State private var page: Int? = 0
     @State private var key = ""
     @State private var message = ""
@@ -23,7 +24,9 @@ struct SettingsView: View {
                         }
                         Section("Transcription") {
                             Picker("Provider", selection: $settings.providerID) {
-                                Text("Soniox").tag("soniox")
+                                ForEach(controller.providers, id: \.id) { provider in
+                                    Text(provider.name).tag(provider.id)
+                                }
                             }
                             SecureField("API key", text: $key)
                             HStack {
@@ -37,6 +40,7 @@ struct SettingsView: View {
                                 }
                             }
                         }
+                        AccessSettings { controller.refreshKeyboard() }
                     }.formStyle(.grouped)
                 }
                 .padding(24)

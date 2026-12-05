@@ -5,7 +5,7 @@ struct TranscriptionOptions {
     let terms: [String]
 }
 
-enum TranscriptEvent {
+enum TranscriptEvent: Equatable {
     case preview(String)
     case final(String)
 }
