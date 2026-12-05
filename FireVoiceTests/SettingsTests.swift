@@ -1,10 +1,29 @@
-import Foundation
+import SwiftUI
 import Testing
 
 @testable import FireVoice
 
 @MainActor
 struct SettingsTests {
+    @Test func openingAndSwitchingCredentialFieldsNeverLoadsSavedSecrets() async {
+        let backend = TestKeychain()
+        let keys = backend.makeStore()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 350, height: 100),
+            styleMask: [.borderless], backing: .buffered, defer: true)
+        for id in ["soniox", "openai", "soniox"] {
+            var appeared = false
+            let host = NSHostingView(
+                rootView: ProviderCredentials(providerID: id, keys: keys)
+                    .onAppear { appeared = true })
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            await withCheckedContinuation { wait in DispatchQueue.main.async { wait.resume() } }
+            #expect(appeared)
+        }
+        #expect(backend.state.withLock { $0.reads.isEmpty })
+    }
+
     @Test func pickerOffersBothProvidersAndRestoresSelection() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

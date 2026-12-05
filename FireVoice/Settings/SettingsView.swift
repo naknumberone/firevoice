@@ -47,24 +47,36 @@ struct ProviderCredentials: View {
     let keys: ProviderKey
     @State private var key = ""
     @State private var message = ""
+    @State private var saving = false
+    @State private var confirmRemoval = false
 
     var body: some View {
-        SecureField("API key", text: $key)
-            .task {
-                do {
-                    key = try await keys.read(for: providerID)
-                } catch { message = error.localizedDescription }
-            }
+        SecureField("Enter or replace API key", text: $key)
+            .disabled(saving)
         HStack {
             Text(message).foregroundStyle(.secondary)
             Spacer()
-            Button("Save Key") {
-                Task {
-                    do {
-                        try await keys.save(key, for: providerID)
-                        message = "Saved"
-                    } catch { message = error.localizedDescription }
+            Button("Remove Key…") { confirmRemoval = true }
+                .confirmationDialog(
+                    "Remove this provider’s saved API key?", isPresented: $confirmRemoval
+                ) {
+                    Button("Remove Key", role: .destructive) { persist("") }
                 }
+            Button("Save Key") { persist(key) }
+                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }.disabled(saving)
+    }
+
+    private func persist(_ value: String) {
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await keys.save(value, for: providerID)
+                key = ""
+                message = value.isEmpty ? "Removed" : "Saved"
+            } catch {
+                message = error.localizedDescription
             }
         }
     }
