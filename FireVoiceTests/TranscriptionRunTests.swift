@@ -21,6 +21,74 @@ struct TranscriptionRunTests {
         #expect(session.finishCount == 1)
         #expect(final == "finished")
     }
+    @Test(.timeLimit(.minutes(1))) func promotionReplaysPrefixAndTailOnceWithoutSubmittingAFile()
+        async
+    {
+        let source = PausedAudio()
+        let session = MemorySession()
+        let run = TranscriptionRun { _ in }
+        let stream = AsyncThrowingStream<Data, Error>(unfolding: { await source.next() })
+        run.start(
+            audio: stream,
+            input: .recorded(sampleRate: 16_000) { _ in
+                Issue.record("Promoted dictation uploaded a second copy")
+                return ""
+            }
+        ) { session }
+        for await _ in source.waiting.stream { break }
+        run.enableLive()
+        run.enableLive()
+        run.expectFinal()
+        source.resume.continuation.finish()
+        await run.wait()
+        #expect(session.sent.reduce(Data(), +) == Data([1, 2, 3, 4]))
+        #expect(session.finishCount == 1)
+    }
+
+    @Test func emptyRecordedDictationCompletesWithoutOpeningEitherAPI() async {
+        let audio = AsyncThrowingStream<Data, Error>.makeStream()
+        var final: String?
+        let run = TranscriptionRun { if case .final(let text) = $0 { final = text } }
+        run.start(
+            audio: audio.stream,
+            input: .recorded(sampleRate: 16_000) { _ in
+                throw DictationError("Unexpected empty upload")
+            }
+        ) { throw DictationError("Unexpected connection") }
+        run.expectFinal()
+        audio.continuation.finish()
+        await run.wait()
+        #expect(final == "")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellationDiscardsLateFileResponseAndRemovesRecording()
+        async throws
+    {
+        let audio = AsyncThrowingStream<Data, Error>.makeStream()
+        let uploaded = AsyncStream<URL>.makeStream()
+        let response = AsyncStream<Void>.makeStream()
+        var updates = 0
+        let run = TranscriptionRun { _ in updates += 1 }
+        run.start(
+            audio: audio.stream,
+            input: .recorded(sampleRate: 24_000) { url in
+                uploaded.continuation.yield(url)
+                for await _ in response.stream { break }
+                return "late"
+            }
+        ) { throw DictationError("Unexpected live connection") }
+        audio.continuation.yield(Data([1, 2]))
+        run.expectFinal()
+        audio.continuation.finish()
+        var iterator = uploaded.stream.makeAsyncIterator()
+        let file = try #require(await iterator.next())
+        run.cancel()
+        response.continuation.finish()
+        await run.wait()
+        #expect(updates == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func cancelledOpeningClosesLateSession() async {
         let session = MemorySession()
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
@@ -126,5 +194,23 @@ final class MemorySession: TranscriptionSession {
     func cancel() {
         cancelled = true
         output.continuation.finish()
+    }
+}
+
+private actor PausedAudio {
+    nonisolated let waiting = AsyncStream<Void>.makeStream()
+    nonisolated let resume = AsyncStream<Void>.makeStream()
+    private var index = 0
+
+    func next() async -> Data? {
+        index += 1
+        switch index {
+        case 1: return Data([1, 2])
+        case 2:
+            waiting.continuation.yield(())
+            for await _ in resume.stream { break }
+            return Data([3, 4])
+        default: return nil
+        }
     }
 }

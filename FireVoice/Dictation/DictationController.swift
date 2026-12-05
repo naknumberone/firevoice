@@ -21,7 +21,8 @@ final class DictationController: ObservableObject {
         var handsFree = false
         var stopping = false
         init(
-            provider: any TranscriptionProvider, livePolicy: LivePolicy, terms: [String], input: any MicrophoneInput,
+            provider: any TranscriptionProvider, livePolicy: LivePolicy, terms: [String],
+            input: any MicrophoneInput,
             trace: DictationTrace
         ) {
             self.trace = DictationTrace(log: trace.log, session: id)
@@ -176,9 +177,12 @@ final class DictationController: ObservableObject {
         current.run = run
         let provider = current.provider
         let options = current.options
-        let input: TranscriptionRun.Input = live ? .live : .recorded(sampleRate: provider.sampleRate) { file in
-            try await provider.transcribe(file: file, options: options)
-        }
+        let input: TranscriptionRun.Input =
+            live
+            ? .live
+            : .recorded(sampleRate: provider.sampleRate) { file in
+                try await provider.transcribe(file: file, options: options)
+            }
         run.start(audio: audio, input: input) { try await provider.start(options: options) }
     }
 

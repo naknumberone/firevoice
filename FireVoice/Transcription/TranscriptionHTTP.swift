@@ -1,10 +1,11 @@
 import Foundation
 
 struct TranscriptionHTTP: Sendable {
-    let session: URLSession
+    var perform: @Sendable (URLRequest, URL?) async throws -> (Data, URLResponse)
 
-    init(session: URLSession = URLSession(configuration: .ephemeral)) {
-        self.session = session
+    static let shared = Self { [session = URLSession(configuration: .ephemeral)] request, file in
+        if let file { return try await session.upload(for: request, fromFile: file) }
+        return try await session.data(for: request)
     }
 
     struct Failure: LocalizedError {
@@ -21,23 +22,29 @@ struct TranscriptionHTTP: Sendable {
     }
 
     func send(_ request: URLRequest) async throws -> Data {
-        try await Self.checked(session.data(for: request))
+        try await Self.checked(perform(request, nil))
     }
 
     func upload(_ file: URL, fields: [(String, String)], request: URLRequest) async throws -> Data {
         let boundary = UUID().uuidString
         let manager = FileManager.default
         let body = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        guard manager.createFile(atPath: body.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        guard
+            manager.createFile(
+                atPath: body.path, contents: nil, attributes: [.posixPermissions: 0o600])
         else { throw CocoaError(.fileWriteUnknown) }
         defer { try? manager.removeItem(at: body) }
         let output = try FileHandle(forWritingTo: body)
         do {
             func write(_ value: String) throws { try output.write(contentsOf: Data(value.utf8)) }
             for (name, value) in fields {
-                try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n")
+                try write(
+                    "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n"
+                )
             }
-            try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dictation.wav\"\r\n")
+            try write(
+                "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dictation.wav\"\r\n"
+            )
             try write("Content-Type: audio/wav\r\n\r\n")
             let input = try FileHandle(forReadingFrom: file)
             defer { try? input.close() }
@@ -52,16 +59,24 @@ struct TranscriptionHTTP: Sendable {
             throw error
         }
         var request = request
-        request.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
-        return try await Self.checked(session.upload(for: request, fromFile: body))
+        request.setValue(
+            "multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+        return try await Self.checked(perform(request, body))
     }
 
     private static func checked(_ result: (Data, URLResponse)) throws -> Data {
-        guard let response = result.1 as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard let response = result.1 as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
         guard (200..<300).contains(response.statusCode) else {
             let json = (try? JSONSerialization.jsonObject(with: result.0)) as? [String: Any]
-            let message = (json?["error"] as? [String: Any])?["message"] as? String ?? json?["message"] as? String
-            throw Failure(status: response.statusCode, errorDescription: message ?? "Transcription service returned HTTP \(response.statusCode).")
+            let message =
+                (json?["error"] as? [String: Any])?["message"] as? String ?? json?["message"]
+                as? String
+            throw Failure(
+                status: response.statusCode,
+                errorDescription: message
+                    ?? "Transcription service returned HTTP \(response.statusCode).")
         }
         return result.0
     }

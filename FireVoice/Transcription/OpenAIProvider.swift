@@ -28,7 +28,7 @@ struct OpenAIProvider: TranscriptionProvider {
     }
     var socket: (URLRequest) -> any OpenAIWebSocket = { URLSession.shared.webSocketTask(with: $0) }
 
-    var http = TranscriptionHTTP()
+    var http = TranscriptionHTTP.shared
 
     private func apiKey() async throws -> String {
         let key = try await readKey(id)
@@ -48,7 +48,8 @@ struct OpenAIProvider: TranscriptionProvider {
         let key = try await apiKey()
         let request = try TranscriptionHTTP.request(
             "https://api.openai.com/v1/audio/transcriptions", key: key, method: "POST")
-        let fields = [("model", "gpt-transcribe")] + options.languages.map { ("languages[]", $0) }
+        let fields =
+            [("model", "gpt-transcribe")] + options.languages.map { ("languages[]", $0) }
             + options.terms.map { ("keywords[]", $0) }
         let data = try await http.upload(file, fields: fields, request: request)
         return try JSONDecoder().decode(RecordedTranscript.self, from: data).text

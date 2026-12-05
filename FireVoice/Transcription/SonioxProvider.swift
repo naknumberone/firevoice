@@ -5,8 +5,10 @@ struct SonioxProvider: TranscriptionProvider {
     let name = "Soniox"
     let sampleRate = 16000.0
 
-    var readKey: @Sendable (String) async throws -> String = { try await ProviderKey.shared.read(for: $0) }
-    var http = TranscriptionHTTP()
+    var readKey: @Sendable (String) async throws -> String = {
+        try await ProviderKey.shared.read(for: $0)
+    }
+    var http = TranscriptionHTTP.shared
 
     func apiKey() async throws -> String {
         let key = try await readKey(id)

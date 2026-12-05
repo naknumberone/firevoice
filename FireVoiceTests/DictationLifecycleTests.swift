@@ -233,6 +233,37 @@ struct DictationLifecycleTests {
 }
 
 extension DictationLifecycleTests {
+    @Test(arguments: LivePolicy.allCases, [false, true])
+    func chosenPolicyRoutesOneRecording(policy: LivePolicy, handsFree: Bool) async throws {
+        let settings = try isolatedSettings()
+        settings.livePolicy = policy
+        let microphone = StubMicrophone {}
+        let session = MemorySession()
+        let provider = StubProvider(session: session)
+        var uploads = 0
+        provider.transcribeFile = { url, options in
+            uploads += 1
+            let wave = try Data(contentsOf: url)
+            #expect(wave.prefix(4) == Data("RIFF".utf8))
+            #expect(wave.suffix(4) == Data([1, 2, 3, 4]))
+            #expect(options.languages == ["ru", "en"])
+            return "recorded"
+        }
+        let controller = DictationController(
+            settings: settings, providers: [provider], panel: SilentPanel(),
+            microphone: { microphone }, secureInput: { false }, insertion: { _ in nil })
+        controller.handle(.arm)
+        settings.livePolicy = policy == .always ? .never : .always
+        controller.handle(handsFree ? .handsFree : .hold)
+        microphone.output.continuation.yield(Data([1, 2, 3, 4]))
+        #expect(uploads == 0)
+        controller.handle(.finish)
+        let live = policy == .always || (policy == .handsFree && handsFree)
+        await wait { controller.recoverableText == (live ? "finished" : "recorded") }
+        #expect(uploads == (live ? 0 : 1))
+        #expect(provider.sessions.count == (live ? 0 : 1))
+    }
+
     @Test func dismissDuringPasteConfirmationKeepsTheFinalTranscript() async throws {
         let session = MemorySession()
         session.sendFinal = false

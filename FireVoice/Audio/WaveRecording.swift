@@ -3,8 +3,8 @@ import Foundation
 /// Mono signed 16-bit PCM, the format delivered by MicrophoneInput.
 actor WaveRecording {
     nonisolated let url: URL
-    private let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    var updates: AsyncStream<Void> { changes }
+    private let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    nonisolated var updates: AsyncStream<Void> { changes.stream }
     private var reader: FileHandle?
     private let file: FileHandle
     private let sampleRate: UInt32
@@ -15,8 +15,9 @@ actor WaveRecording {
         url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString).appendingPathExtension("wav")
         let manager = FileManager.default
-        guard manager.createFile(
-            atPath: url.path, contents: Data(count: 44), attributes: [.posixPermissions: 0o600])
+        guard
+            manager.createFile(
+                atPath: url.path, contents: Data(count: 44), attributes: [.posixPermissions: 0o600])
         else { throw CocoaError(.fileWriteUnknown) }
         do {
             file = try FileHandle(forUpdating: url)
@@ -34,11 +35,12 @@ actor WaveRecording {
 
     func append(_ pcm: Data) throws {
         guard pcm.count.isMultiple(of: 2), pcm.count <= Int(UInt32.max - 36 - byteCount) else {
-            throw DictationError("The recording exceeds the WAV format limit or contains incomplete audio.")
+            throw DictationError(
+                "The recording exceeds the WAV format limit or contains incomplete audio.")
         }
         try file.write(contentsOf: pcm)
         byteCount += UInt32(pcm.count)
-        signal.yield(())
+        changes.continuation.yield(())
     }
 
     func finish() throws -> Bool {
@@ -59,7 +61,7 @@ actor WaveRecording {
         append(byteCount)
         try file.seek(toOffset: 0)
         try file.write(contentsOf: header)
-        signal.finish()
+        changes.continuation.finish()
         return byteCount > 0
     }
 

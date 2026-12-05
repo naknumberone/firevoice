@@ -94,7 +94,7 @@ final class TranscriptionRun {
         replay = Task {
             do {
                 try await stream(connect: connect) { connection in
-                    for await _ in await recording.updates {
+                    for await _ in recording.updates {
                         while let chunk = try await recording.readPCM(), !chunk.isEmpty {
                             try await self.send(chunk, to: connection)
                         }

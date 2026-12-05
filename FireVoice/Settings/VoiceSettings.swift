@@ -52,7 +52,8 @@ final class VoiceSettings: ObservableObject {
             defaults.data(forKey: "activationKey").flatMap {
                 try? JSONDecoder().decode(ActivationBinding.self, from: $0)
             } ?? .leftOption
-        livePolicy = defaults.string(forKey: "livePolicy").flatMap(LivePolicy.init(rawValue:)) ?? .always
+        livePolicy =
+            defaults.string(forKey: "livePolicy").flatMap(LivePolicy.init(rawValue:)) ?? .always
         providerID = defaults.string(forKey: "providerID") ?? "soniox"
     }
 

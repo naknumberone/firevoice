@@ -39,6 +39,20 @@ struct SettingsTests {
         }
     }
 
+    @Test func livePolicyDefaultsToAlwaysAndPersistsIndependentlyOfProvider() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("openai", forKey: "providerID")
+        let settings = VoiceSettings(defaults: defaults)
+        #expect(settings.livePolicy == .always)
+        for policy in LivePolicy.allCases {
+            settings.livePolicy = policy
+            settings.providerID = "soniox"
+            #expect(VoiceSettings(defaults: defaults).livePolicy == policy)
+        }
+    }
+
     @Test func dictionaryPersistsExactSpellingAndRejectsDuplicates() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

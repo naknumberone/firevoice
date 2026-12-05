@@ -56,7 +56,8 @@ private struct SonioxRecorded: Sendable {
                 let result = try await http.send(request(path + "/transcript"))
                 return try decoder.decode(RecordedTranscript.self, from: result).text
             case "error", "failed":
-                throw DictationError(job.errorMessage ?? "Soniox could not transcribe the recording.")
+                throw DictationError(
+                    job.errorMessage ?? "Soniox could not transcribe the recording.")
             case "queued", "processing", "downloading", "transcribing":
                 try await Task.sleep(for: .seconds(delay))
                 delay = min(delay + 1, 5)
