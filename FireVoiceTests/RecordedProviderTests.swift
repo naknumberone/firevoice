@@ -17,7 +17,7 @@ struct RecordedProviderTests {
             #expect(request.httpMethod == "POST")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
             let data = try Data(contentsOf: #require(body))
-            let form = String(decoding: data, as: UTF8.self)
+            let form = try #require(String(data: data, encoding: .utf8))
             for pair in [
                 ("model", "gpt-transcribe"), ("languages[]", "ru"), ("languages[]", "en"),
                 ("keywords[]", "SwiftUI")

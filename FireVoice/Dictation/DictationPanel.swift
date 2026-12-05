@@ -1,9 +1,32 @@
 import AppKit
+import QuartzCore
+
+enum DictationContent {
+    case recording(String, MicrophoneMeter)
+    case processing(String)
+    case transcript(String)
+    case message(String)
+
+    var text: String {
+        switch self {
+        case .recording(let text, _), .processing(let text), .transcript(let text),
+            .message(let text):
+            text
+        }
+    }
+
+    var hasIndicator: Bool {
+        switch self {
+        case .recording, .processing: true
+        case .transcript, .message: false
+        }
+    }
+}
 
 @MainActor
 protocol DictationPresenting: AnyObject {
     var isVisible: Bool { get }
-    func show(_ text: String, animatingWords: Bool)
+    func show(_ content: DictationContent)
     func hide()
 }
 
@@ -18,7 +41,7 @@ final class DictationPanel: DictationPresenting {
             backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.hasShadow = false
         panel.level = .floating
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false
@@ -27,7 +50,7 @@ final class DictationPanel: DictationPresenting {
         return panel
     }()
 
-    func show(_ text: String, animatingWords: Bool) {
+    func show(_ content: DictationContent) {
         let panel = window
         guard
             let screen = (isVisible ? panel.screen : nil)
@@ -36,9 +59,10 @@ final class DictationPanel: DictationPresenting {
         else { return }
         let frame = screen.visibleFrame
         let size = surface.update(
-            text, animatingWords: animatingWords,
-            limit: min(365, max(60, frame.width - 64)),
-            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            content, limit: min(360, max(80, frame.width - 32)),
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+        panel.ignoresMouseEvents = content.hasIndicator
         let rect = NSRect(
             x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 36,
             width: size.width, height: size.height)
@@ -59,16 +83,21 @@ final class DictationPanel: DictationPresenting {
 final class TranscriptSurface: NSView {
     private let textView = NSTextView(usingTextLayoutManager: false)
     private let scroll = NSScrollView()
+    private let indicator = RecordingIndicator(
+        frame: NSRect(origin: .zero, size: RecordingIndicator.size))
+    private let backdrop = CAGradientLayer()
     private struct Presentation: Equatable {
         let text: String
         let isTranscript: Bool
+        let hasIndicator: Bool
         let widthLimit: CGFloat
         let reduceMotion: Bool
+        let reduceTransparency: Bool
     }
 
     private var presentation: Presentation?
-    private let font = NSFont.systemFont(ofSize: 16, weight: .medium)
-    private let ink = NSColor(srgbRed: 1, green: 0.97, blue: 0.93, alpha: 1)
+    private let font = NSFont.systemFont(ofSize: 13, weight: .regular)
+    private let ink = NSColor(white: 1, alpha: 0.96)
     private var reveal = TranscriptReveal()
     private var pending: [TranscriptReveal.Word] = []
     private var animation: Task<Void, Never>?
@@ -76,13 +105,14 @@ final class TranscriptSurface: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 16
+        layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor =
-            NSColor(srgbRed: 0.17, green: 0.14, blue: 0.13, alpha: 1).cgColor
-        layer?.borderWidth = 0.75
-        layer?.borderColor =
-            NSColor(srgbRed: 0.79, green: 0.56, blue: 0.40, alpha: 0.48).cgColor
+        layer?.borderWidth = 0.5
+        layer?.borderColor = NSColor(white: 1, alpha: 0.22).cgColor
+        backdrop.startPoint = CGPoint(x: 0.5, y: 1)
+        backdrop.endPoint = CGPoint(x: 0.5, y: 0)
+        layer?.addSublayer(backdrop)
+        addSubview(indicator)
         textView.drawsBackground = false
         textView.isEditable = false
         textView.isSelectable = false
@@ -101,35 +131,77 @@ final class TranscriptSurface: NSView {
 
     @discardableResult
     func update(
-        _ text: String, animatingWords: Bool, limit: CGFloat, reduceMotion: Bool
+        _ content: DictationContent, limit: CGFloat, reduceMotion: Bool,
+        reduceTransparency: Bool = false
     ) -> NSSize {
-        guard let container = textView.textContainer, let layout = textView.layoutManager else {
-            return frame.size
+        let text = content.text
+        let animatingWords: Bool
+        switch content {
+        case .recording(_, let meter):
+            indicator.display(meter: meter, reduceMotion: reduceMotion)
+            animatingWords = true
+        case .processing:
+            indicator.display(meter: nil, reduceMotion: reduceMotion)
+            animatingWords = true
+        case .transcript, .message:
+            if !indicator.isHidden { indicator.clear() }
+            if case .message = content { animatingWords = false } else { animatingWords = true }
         }
         let next = Presentation(
-            text: text, isTranscript: animatingWords, widthLimit: limit, reduceMotion: reduceMotion)
+            text: text, isTranscript: animatingWords, hasIndicator: content.hasIndicator,
+            widthLimit: limit, reduceMotion: reduceMotion, reduceTransparency: reduceTransparency)
         guard next != presentation else { return frame.size }
         presentation = next
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        paragraph.lineBreakMode = .byWordWrapping
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: ink, .paragraphStyle: paragraph
-        ]
-        let value = NSAttributedString(string: text, attributes: attributes)
-        let width = animatingWords ? limit : min(limit, max(30, ceil(value.size().width)))
-        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
-        textView.textStorage?.setAttributedString(value)
-        layout.ensureLayout(for: container)
-        let height = max(21, ceil(layout.usedRect(for: container).height))
-        let viewport = min(160, height)
-        let size = NSSize(width: width + 36, height: viewport + 24)
+        indicator.isHidden = !content.hasIndicator
+        let padding: CGFloat = 8
+        let hasText = !text.allSatisfy(\.isWhitespace)
+        let leading = content.hasIndicator ? RecordingIndicator.size.width + (hasText ? 7 : 0) : 0
+        let available = max(1, limit - 2 * padding - leading)
+        let textSize = layoutText(text, width: available)
+        let viewport = hasText ? min(textSize.height, content.hasIndicator ? 52 : 104) : 0
+        let height = max(content.hasIndicator ? RecordingIndicator.size.height : 0, viewport) + 8
+        let size = NSSize(
+            width: 2 * padding + leading + (hasText ? textSize.width : 0), height: height)
         setFrameSize(size)
-        scroll.frame = NSRect(x: 18, y: 12, width: width, height: viewport)
-        textView.frame = NSRect(x: 0, y: 0, width: width, height: height)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: height - viewport))
-        updateAnimation(text: text, animated: animatingWords && !reduceMotion)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop.frame = bounds
+        backdrop.colors = [
+            NSColor(white: 0.075, alpha: reduceTransparency ? 1 : 0.83).cgColor,
+            NSColor(white: 0.19, alpha: reduceTransparency ? 1 : 0.72).cgColor
+        ]
+        layer?.cornerRadius = min(height / 2, 13)
+        CATransaction.commit()
+        indicator.setFrameOrigin(
+            NSPoint(x: padding, y: floor((height - RecordingIndicator.size.height) / 2)))
+        scroll.isHidden = !hasText
+        if hasText {
+            scroll.frame = NSRect(
+                x: padding + leading, y: floor((height - viewport) / 2),
+                width: textSize.width, height: viewport)
+            textView.frame = NSRect(origin: .zero, size: textSize)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: textSize.height - viewport))
+        }
+        updateAnimation(text: text, animated: hasText && animatingWords && !reduceMotion)
         return size
+    }
+
+    private func layoutText(_ text: String, width: CGFloat) -> NSSize {
+        guard let container = textView.textContainer, let layout = textView.layoutManager else {
+            return .zero
+        }
+        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        textView.textStorage?.setAttributedString(
+            NSAttributedString(
+                string: text,
+                attributes: [
+                    .font: font, .foregroundColor: ink
+                ]))
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container)
+        let line = ceil(layout.defaultLineHeight(for: font))
+        let height = max(line, ceil(used.height))
+        return NSSize(width: height > line ? width : min(width, ceil(used.maxX)), height: height)
     }
 
     private func updateAnimation(text: String, animated: Bool) {
@@ -173,6 +245,7 @@ final class TranscriptSurface: NSView {
     }
 
     func clear() {
+        indicator.clear()
         animation?.cancel()
         animation = nil
         presentation = nil

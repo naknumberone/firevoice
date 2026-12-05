@@ -20,6 +20,9 @@ final class DictationController {
         var receivedPreview = false
         var handsFree = false
         var stopping = false
+        var presentation: DictationContent {
+            stopping ? .processing(preview) : .recording(preview, microphone.meter)
+        }
         init(
             provider: any TranscriptionProvider, livePolicy: LivePolicy, terms: [String],
             input: any MicrophoneInput,
@@ -155,7 +158,7 @@ final class DictationController {
         }
         guard let current = attempt else { return }
         current.handsFree = handsFree
-        showPreview(current)
+        panel.show(current.presentation)
         guard let audio = current.audio else {
             fail(current.captureError ?? DictationError("Microphone unavailable."))
             return
@@ -192,7 +195,7 @@ final class DictationController {
         current.run?.expectFinal()
         current.microphone.stop()
         current.trace.record("audio.stopped")
-        showPreview(current)
+        panel.show(current.presentation)
     }
 
     private func preview(_ text: String) {
@@ -202,16 +205,8 @@ final class DictationController {
             attempt.trace.record("provider.firstPreview")
         }
         attempt.preview = text
-        showPreview(attempt)
+        panel.show(attempt.presentation)
         if attempt.handsFree { attempt.insertion?.preview(text) }
-    }
-
-    private func showPreview(_ current: Attempt) {
-        let status =
-            current.stopping ? "Finishing…" : (current.handsFree ? "Hands-free" : "Listening")
-        panel.show(
-            current.preview.isEmpty ? status : current.preview,
-            animatingWords: !current.preview.isEmpty)
     }
 
     private func complete(_ text: String) {
@@ -229,7 +224,7 @@ final class DictationController {
                 panel.hide()
                 current.trace.record("panel.hidden")
             } else {
-                panel.show(text, animatingWords: true)
+                panel.show(.transcript(text))
                 current.trace.record("panel.retained")
             }
         }
@@ -245,9 +240,9 @@ final class DictationController {
         if candidate == nil { keyboard.reset() }
         if let draft = current?.preview, !draft.isEmpty {
             recoverableText = draft
-            panel.show(error.localizedDescription + "\n" + draft, animatingWords: false)
+            panel.show(.message(error.localizedDescription + "\n" + draft))
         } else {
-            panel.show(error.localizedDescription, animatingWords: false)
+            panel.show(.message(error.localizedDescription))
         }
     }
 

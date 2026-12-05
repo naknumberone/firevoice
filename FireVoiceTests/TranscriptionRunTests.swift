@@ -170,33 +170,6 @@ struct TranscriptionRunTests {
 
 }
 
-@MainActor
-final class MemorySession: TranscriptionSession {
-    let output = AsyncThrowingStream<TranscriptEvent, Error>.makeStream()
-    var events: AsyncThrowingStream<TranscriptEvent, Error> { output.stream }
-    var sent: [Data] = []
-    var finishCount = 0
-    var sendFinal = true
-    var cancelled = false
-
-    var stallSend = false
-
-    func send(_ pcm: Data) async throws {
-        if stallSend { try await Task.sleep(for: .seconds(60)) }
-        sent.append(pcm)
-    }
-    func endAudio() async throws {
-        finishCount += 1
-        guard sendFinal else { return }
-        output.continuation.yield(.final("finished"))
-        output.continuation.finish()
-    }
-    func cancel() {
-        cancelled = true
-        output.continuation.finish()
-    }
-}
-
 private actor PausedAudio {
     nonisolated let waiting = AsyncStream<Void>.makeStream()
     nonisolated let resume = AsyncStream<Void>.makeStream()

@@ -69,35 +69,37 @@ struct TranscriptRevealTests {
                 .foregroundColor, atCharacterIndex: index,
                 effectiveRange: nil) as? NSColor)?.alphaComponent ?? 1
         }
-        surface.update("Swift", animatingWords: true, limit: 280, reduceMotion: false)
+        surface.update(.transcript("Swift"), limit: 280, reduceMotion: false)
         #expect(opacity(at: 0) == 0)
         let deadline = ContinuousClock.now + .seconds(2)
         while opacity(at: 0) < 1, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(16))
         }
         #expect(opacity(at: 0) == 1)
-        surface.update("Swift и API", animatingWords: true, limit: 280, reduceMotion: false)
+        surface.update(.transcript("Swift и API"), limit: 280, reduceMotion: false)
         #expect(opacity(at: 0) == 1)
         #expect(opacity(at: 8) == 0)
-        surface.update("Swift и API", animatingWords: true, limit: 280, reduceMotion: true)
+        surface.update(.transcript("Swift и API"), limit: 280, reduceMotion: true)
         #expect(opacity(at: 8) == 1)
-        surface.update("Listening", animatingWords: false, limit: 280, reduceMotion: false)
+        surface.update(.message("Microphone unavailable."), limit: 280, reduceMotion: false)
         #expect(opacity(at: 0) == 1)
         surface.clear()
-        surface.update("Swift", animatingWords: true, limit: 280, reduceMotion: false)
+        surface.update(.transcript("Swift"), limit: 280, reduceMotion: false)
         #expect(opacity(at: 0) == 0)
         surface.clear()
     }
 
     @MainActor @Test func longTranscriptsWrapAndKeepTheLastLineVisible() throws {
         let surface = TranscriptSurface(frame: .zero)
-        let short = surface.update("Привет", animatingWords: true, limit: 280, reduceMotion: true)
+        let short = surface.update(.transcript("Привет"), limit: 280, reduceMotion: true)
         let phrase = Array(repeating: "Привет, SwiftUI и WebSocket.", count: 40).joined(
             separator: "\n")
-        let long = surface.update(phrase, animatingWords: true, limit: 280, reduceMotion: true)
+        let long = surface.update(.transcript(phrase), limit: 280, reduceMotion: true)
         let scroll = try #require(surface.subviews.compactMap { $0 as? NSScrollView }.first)
         let editor = try #require(scroll.documentView as? NSTextView)
-        #expect(long.width == short.width)
+        #expect(short.width < 100)
+        #expect(short.height <= 27)
+        #expect(long.width > short.width)
         #expect(long.height > short.height)
         #expect(editor.string == phrase)
         #expect(editor.bounds.height > scroll.contentView.bounds.height)

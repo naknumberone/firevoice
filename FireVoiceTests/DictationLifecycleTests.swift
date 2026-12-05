@@ -193,17 +193,21 @@ struct DictationLifecycleTests {
         session.sendFinal = false
         let field = FakeDestination()
         let panel = SilentPanel()
+        let provider = StubProvider(session: session)
         let controller = DictationController(
-            settings: try isolatedSettings(), providers: [StubProvider(session: session)],
+            settings: try isolatedSettings(), providers: [provider],
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
         controller.handle(.arm)
         controller.handle(.hold)
+        await wait { provider.sessions.isEmpty }
+        #expect(panel.text.isEmpty)
         if finishing {
             controller.handle(.finish)
             await session.untilAudioEnds()
         }
         #expect(panel.isVisible)
+        #expect(panel.text.isEmpty)
         controller.handle(.dismiss)
         #expect(!panel.isVisible)
         session.output.continuation.yield(.final("late"))
@@ -363,44 +367,14 @@ private final class StubProvider: TranscriptionProvider {
 }
 
 @MainActor
-final class StubMicrophone: MicrophoneInput {
-    private(set) var sampleRate: Double?
-    let output = AsyncThrowingStream<Data, Error>.makeStream()
-    let started: () -> Void
-    init(started: @escaping () -> Void) { self.started = started }
-    func start(sampleRate: Double) throws
-        -> AsyncThrowingStream<Data, Error>
-    {
-        self.sampleRate = sampleRate
-        started()
-        return output.stream
-    }
-    func stop() { output.continuation.finish() }
-}
-
-@MainActor
 private final class SilentPanel: DictationPresenting {
     var text = ""
     var isVisible = false
-    func show(_ text: String, animatingWords: Bool) {
-        self.text = text
+    func show(_ content: DictationContent) {
+        self.text = content.text
         isVisible = true
     }
     func hide() { isVisible = false }
-}
-
-extension MemorySession {
-    func untilAudioEnds() async {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while finishCount == 0, ContinuousClock.now < deadline { await Task.yield() }
-        #expect(finishCount == 1)
-    }
-
-    func untilCancelled() async {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !cancelled, ContinuousClock.now < deadline { await Task.yield() }
-        #expect(cancelled)
-    }
 }
 
 @MainActor

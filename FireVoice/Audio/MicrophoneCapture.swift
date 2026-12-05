@@ -2,6 +2,7 @@ import AVFoundation
 
 @MainActor
 protocol MicrophoneInput: AnyObject {
+    var meter: MicrophoneMeter { get }
     func start(sampleRate: Double) throws
         -> AsyncThrowingStream<Data, Error>
     func stop()
@@ -9,6 +10,7 @@ protocol MicrophoneInput: AnyObject {
 
 @MainActor
 final class MicrophoneCapture: MicrophoneInput {
+    let meter = MicrophoneMeter()
     private let engine = AVAudioEngine()
     private var output: AsyncThrowingStream<Data, Error>.Continuation?
     private var interruption: NSObjectProtocol?
@@ -29,7 +31,7 @@ final class MicrophoneCapture: MicrophoneInput {
         else { throw DictationError("No compatible microphone is available.") }
         let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream(
             bufferingPolicy: .bufferingOldest(192))
-        let encoder = PCMEncoder(converter: converter, output: continuation)
+        let encoder = PCMEncoder(converter: converter, output: continuation, meter: meter)
         output = continuation
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
             encoder.append(buffer)
@@ -55,6 +57,7 @@ final class MicrophoneCapture: MicrophoneInput {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         output.finish()
+        meter.finish()
         self.output = nil
     }
 }
@@ -64,9 +67,15 @@ private final class PCMEncoder: @unchecked Sendable {
     let converter: AVAudioConverter
     let output: AsyncThrowingStream<Data, Error>.Continuation
 
+    let meter: MicrophoneMeter
+    private var frameCount = 0
+    private var sumOfSquares = 0.0
+
     init(
-        converter: AVAudioConverter, output: AsyncThrowingStream<Data, Error>.Continuation
+        converter: AVAudioConverter, output: AsyncThrowingStream<Data, Error>.Continuation,
+        meter: MicrophoneMeter
     ) {
+        self.meter = meter
         self.converter = converter
         self.output = output
         converter.primeMethod = .none
@@ -97,8 +106,30 @@ private final class PCMEncoder: @unchecked Sendable {
         }
         let count = Int(result.frameLength)
         guard count > 0, let samples = result.int16ChannelData?.pointee else { return }
+        for sample in UnsafeBufferPointer(start: samples, count: count) {
+            let value = Double(sample) / 32768
+            sumOfSquares += value * value
+        }
+        frameCount += count
+        if Double(frameCount) >= target.sampleRate / 20 {
+            meter.publish(meanSquare: sumOfSquares / Double(frameCount))
+            frameCount = 0
+            sumOfSquares = 0
+        }
         if case .dropped = output.yield(Data(bytes: samples, count: count * 2)) {
             output.finish(throwing: DictationError("The audio connection could not keep up."))
         }
     }
+}
+
+final class MicrophoneMeter: Sendable {
+    private let channel = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    var levels: AsyncStream<Double> { channel.stream }
+
+    func publish(meanSquare: Double) {
+        let decibels = 10 * log10(max(meanSquare, 1e-10))
+        channel.continuation.yield(min(1, max(0, (decibels + 54) / 45)))
+    }
+
+    func finish() { channel.continuation.finish() }
 }
