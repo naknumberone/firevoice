@@ -9,7 +9,7 @@ struct FireVoiceApp: App {
     var body: some Scene {
         Window("Fire Voice", id: "main") {
             SettingsView(settings: delegate.controller.settings, controller: delegate.controller)
-        }.defaultSize(width: 720, height: 540)
+        }.defaultSize(width: 840, height: 570)
 
         MenuBarExtra("Fire Voice", systemImage: "waveform") {
             Button("Settings…") {

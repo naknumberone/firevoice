@@ -1,44 +1,109 @@
 import SwiftUI
 
 struct SettingsView: View {
+    private enum Page: String, CaseIterable {
+        case dictionary = "Dictionary"
+        case dictation = "Dictation"
+
+        var symbol: String { self == .dictionary ? "text.book.closed" : "waveform" }
+    }
+
     @ObservedObject var settings: VoiceSettings
     let controller: DictationController
-    @State private var page: Int? = 0
+    @State private var page = Page.dictionary
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $page) {
-                Label("Dictionary", systemImage: "text.book.closed").tag(0)
-                Label("Dictation", systemImage: "waveform").tag(1)
-            }
-            .navigationSplitViewColumnWidth(165)
-        } detail: {
-            if page == 1 {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text("Dictation").font(.largeTitle.bold())
-                    Form {
-                        Section("Keyboard") {
-                            ActivationPicker(settings: settings)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 9) {
+                    EmberMark()
+                    Text("Fire Voice").font(.system(size: 19, weight: .semibold))
+                }
+                .padding(.leading, 9)
+                VStack(spacing: 4) {
+                    ForEach(Page.allCases, id: \.self) { item in
+                        Button {
+                            page = item
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: item.symbol).frame(width: 19)
+                                Text(item.rawValue)
+                                Spacer()
+                            }
+                            .font(.system(size: 14, weight: page == item ? .semibold : .regular))
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .foregroundStyle(page == item ? FireAppearance.accent : Color.primary)
+                            .background(
+                                page == item ? FireAppearance.selection : .clear,
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
                         }
-                        Section("Transcription") {
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(page == item ? .isSelected : [])
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12).padding(.top, 23).frame(width: 172)
+            Group {
+                switch page {
+                case .dictionary: DictionaryView(settings: settings)
+                case .dictation: dictation
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .fireSurface(FireAppearance.page, radius: 16)
+            .padding([.top, .bottom, .trailing], 8)
+        }
+        .background(FireAppearance.sidebar)
+        .frame(minWidth: 650, minHeight: 420)
+        .tint(FireAppearance.accent)
+    }
+
+    private var dictation: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Text("Dictation").font(.title.bold())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    SettingsCard("Keyboard") { ActivationPicker(settings: settings) }
+                    SettingsCard("Transcription") {
+                        HStack {
+                            Text("Provider")
+                            Spacer()
                             Picker("Provider", selection: $settings.providerID) {
                                 ForEach(controller.providers, id: \.id) { provider in
                                     Text(provider.name).tag(provider.id)
                                 }
-                            }
-                            ProviderCredentials(providerID: settings.providerID, keys: .shared)
-                                .id(settings.providerID)
-                        }
-                        AccessSettings { controller.refreshKeyboard() }
-                    }.formStyle(.grouped)
-                }
-                .padding(24)
-            } else {
-                DictionaryView(settings: settings)
+                            }.labelsHidden().fixedSize()
+                        }.padding(14)
+                        Divider()
+                        ProviderCredentials(providerID: settings.providerID, keys: .shared)
+                            .id(settings.providerID).padding(14)
+                    }
+                    AccessSettings { controller.refreshKeyboard() }
+                }.padding(1)
             }
+        }.padding(26)
+    }
+}
+
+struct SettingsCard<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let content: Content
+
+    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title).font(.headline)
+            VStack(alignment: .leading, spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fireSurface()
         }
-        .frame(minWidth: 620, minHeight: 420)
-        .tint(.orange)
     }
 }
 
@@ -51,20 +116,23 @@ struct ProviderCredentials: View {
     @State private var confirmRemoval = false
 
     var body: some View {
-        SecureField("Enter or replace API key", text: $key)
-            .disabled(saving)
-        HStack {
-            Text(message).foregroundStyle(.secondary)
-            Spacer()
-            Button("Remove Key…") { confirmRemoval = true }
-                .confirmationDialog(
-                    "Remove this provider’s saved API key?", isPresented: $confirmRemoval
-                ) {
-                    Button("Remove Key", role: .destructive) { persist("") }
-                }
-            Button("Save Key") { persist(key) }
-                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.disabled(saving)
+        VStack(alignment: .leading, spacing: 10) {
+            SecureField("Enter or replace API key", text: $key)
+                .textFieldStyle(.roundedBorder)
+                .disabled(saving)
+            HStack {
+                Text(message).foregroundStyle(.secondary)
+                Spacer()
+                Button("Remove Key…") { confirmRemoval = true }
+                    .confirmationDialog(
+                        "Remove this provider’s saved API key?", isPresented: $confirmRemoval
+                    ) {
+                        Button("Remove Key", role: .destructive) { persist("") }
+                    }
+                Button("Save Key") { persist(key) }
+                    .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.disabled(saving)
+        }
     }
 
     private func persist(_ value: String) {

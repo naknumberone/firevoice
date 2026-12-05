@@ -10,7 +10,7 @@ struct AccessSettings: View {
     @State private var keyboard = ActivationMonitor.Mode.unavailable
 
     var body: some View {
-        Section("Permissions") {
+        SettingsCard("Permissions") {
             LabeledContent("Global shortcut") {
                 switch keyboard {
                 case .active: Label("Ready", systemImage: "checkmark")
@@ -20,7 +20,9 @@ struct AccessSettings: View {
                     Button("Retry") { refresh() }
                 }
             }
+            .padding(14)
             if keyboard == .unavailable {
+                Divider()
                 LabeledContent("Input Monitoring") {
                     if inputMonitoring {
                         Image(systemName: "checkmark")
@@ -30,8 +32,9 @@ struct AccessSettings: View {
                             refresh()
                         }
                     }
-                }
+                }.padding(14)
             }
+            Divider()
             LabeledContent("Microphone") {
                 if microphone == .authorized {
                     Image(systemName: "checkmark")
@@ -48,6 +51,8 @@ struct AccessSettings: View {
                     }
                 }
             }
+            .padding(14)
+            Divider()
             LabeledContent("Accessibility") {
                 if accessibility {
                     Image(systemName: "checkmark")
@@ -59,7 +64,7 @@ struct AccessSettings: View {
                         refresh()
                     }
                 }
-            }
+            }.padding(14)
         }
         .onAppear { refresh() }
         .onReceive(

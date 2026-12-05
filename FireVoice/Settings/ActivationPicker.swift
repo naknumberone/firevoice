@@ -6,14 +6,20 @@ struct ActivationPicker: View {
     @ObservedObject var settings: VoiceSettings
 
     var body: some View {
-        Picker("Activation key", selection: $settings.binding) {
-            Text("Left Option").tag(ActivationBinding.leftOption)
-            Text("Right Option").tag(ActivationBinding.rightOption)
-            if case .shortcut = settings.binding {
-                Text(settings.binding.title).tag(settings.binding)
-            }
-        }
+        HStack {
+            Text("Activation key")
+            Spacer()
+            Picker("Activation key", selection: $settings.binding) {
+                Text("Left Option").tag(ActivationBinding.leftOption)
+                Text("Right Option").tag(ActivationBinding.rightOption)
+                if case .shortcut = settings.binding {
+                    Text(settings.binding.title).tag(settings.binding)
+                }
+            }.labelsHidden().fixedSize()
+        }.padding(14)
+        Divider()
         Button("Record Shortcut…") { settings.recordingBinding = true }
+            .padding(14)
             .sheet(isPresented: $settings.recordingBinding) {
                 VStack(spacing: 18) {
                     Text("Press a keyboard shortcut").font(.headline)
