@@ -30,10 +30,15 @@ final class ActivationMonitor {
     private var down = false
     private var hiddenKeys: Set<UInt16> = []
     private let settings: VoiceSettings
-    var onAction: (ActivationGesture.Action) -> Void
+    private let canDismiss: () -> Bool
+    private let onAction: (ActivationGesture.Action) -> Void
 
-    init(settings: VoiceSettings, onAction: @escaping (ActivationGesture.Action) -> Void) {
+    init(
+        settings: VoiceSettings, canDismiss: @escaping () -> Bool,
+        onAction: @escaping (ActivationGesture.Action) -> Void
+    ) {
         self.settings = settings
+        self.canDismiss = canDismiss
         self.onAction = onAction
     }
 
@@ -117,6 +122,17 @@ final class ActivationMonitor {
             return true
         }
         if hiddenKeys.contains(code) { return true }
+        if code == kVK_Escape, type == .keyDown,
+            event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
+            isDismissGesture(event.flags), canDismiss()
+        {
+            generation &+= 1
+            timer?.cancel()
+            gesture = ActivationGesture()
+            if canSuppress { hiddenKeys.insert(code) }
+            onAction(.dismiss)
+            return canSuppress
+        }
         if let consumed = activation(type, event, code, canSuppress: canSuppress) {
             return consumed
         }
@@ -130,6 +146,16 @@ final class ActivationMonitor {
             process(.chord, at: Double(event.timestamp) / 1e9)
         }
         return false
+    }
+
+    private func isDismissGesture(_ flags: CGEventFlags) -> Bool {
+        let modifiers = flags.rawValue & Self.modifierMask
+        if modifiers == 0 { return true }
+        guard down else { return false }
+        switch settings.binding {
+        case .leftOption, .rightOption: return modifiers == CGEventFlags.maskAlternate.rawValue
+        case .shortcut(_, let required, _): return modifiers == required
+        }
     }
 
     private func activation(

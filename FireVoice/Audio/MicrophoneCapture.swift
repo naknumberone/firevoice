@@ -2,7 +2,7 @@ import AVFoundation
 
 @MainActor
 protocol MicrophoneInput: AnyObject {
-    func start(sampleRate: Double, level: @escaping @Sendable (Double) -> Void) throws
+    func start(sampleRate: Double) throws
         -> AsyncThrowingStream<Data, Error>
     func stop()
 }
@@ -13,7 +13,7 @@ final class MicrophoneCapture: MicrophoneInput {
     private var output: AsyncThrowingStream<Data, Error>.Continuation?
     private var interruption: NSObjectProtocol?
 
-    func start(sampleRate: Double, level: @escaping @Sendable (Double) -> Void) throws
+    func start(sampleRate: Double) throws
         -> AsyncThrowingStream<Data, Error>
     {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
@@ -29,7 +29,7 @@ final class MicrophoneCapture: MicrophoneInput {
         else { throw DictationError("No compatible microphone is available.") }
         let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream(
             bufferingPolicy: .bufferingOldest(192))
-        let encoder = PCMEncoder(converter: converter, output: continuation, level: level)
+        let encoder = PCMEncoder(converter: converter, output: continuation)
         output = continuation
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
             encoder.append(buffer)
@@ -63,16 +63,12 @@ final class MicrophoneCapture: MicrophoneInput {
 private final class PCMEncoder: @unchecked Sendable {
     let converter: AVAudioConverter
     let output: AsyncThrowingStream<Data, Error>.Continuation
-    let level: @Sendable (Double) -> Void
-    private var meterFrames = 0
 
     init(
-        converter: AVAudioConverter, output: AsyncThrowingStream<Data, Error>.Continuation,
-        level: @escaping @Sendable (Double) -> Void
+        converter: AVAudioConverter, output: AsyncThrowingStream<Data, Error>.Continuation
     ) {
         self.converter = converter
         self.output = output
-        self.level = level
         converter.primeMethod = .none
     }
 
@@ -101,14 +97,6 @@ private final class PCMEncoder: @unchecked Sendable {
         }
         let count = Int(result.frameLength)
         guard count > 0, let samples = result.int16ChannelData?.pointee else { return }
-        meterFrames += count
-        if meterFrames >= Int(target.sampleRate / 12) {
-            meterFrames = 0
-            let peak = UnsafeBufferPointer(start: samples, count: count).reduce(0) {
-                max($0, abs(Int($1)))
-            }
-            level(min(1, Double(peak) / 16000))
-        }
         if case .dropped = output.yield(Data(bytes: samples, count: count * 2)) {
             output.finish(throwing: DictationError("The audio connection could not keep up."))
         }

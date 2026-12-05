@@ -62,8 +62,8 @@ struct DictationLifecycleTests {
         controller.handle(.handsFree)
         session.output.continuation.yield(.preview("new"))
         let deadline = ContinuousClock.now + .seconds(2)
-        while panel.display.text.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
-        #expect(panel.display.text == "new")
+        while panel.text != "new", ContinuousClock.now < deadline { await Task.yield() }
+        #expect(panel.text == "new")
         controller.handle(.cancel)
         await session.untilCancelled()
         #expect(field.state == original)
@@ -88,8 +88,8 @@ struct DictationLifecycleTests {
         controller.handle(handsFree ? .handsFree : .hold)
         session.output.continuation.yield(.preview("web"))
         let deadline = ContinuousClock.now + .seconds(2)
-        while panel.display.text != "web", ContinuousClock.now < deadline { await Task.yield() }
-        #expect(panel.display.text == "web")
+        while panel.text != "web", ContinuousClock.now < deadline { await Task.yield() }
+        #expect(panel.text == "web")
         #expect(field.state == original)
         controller.handle(.finish)
         await session.untilAudioEnds()
@@ -101,6 +101,48 @@ struct DictationLifecycleTests {
             field.state
                 == FieldState(value: "Use WebSocket here", range: NSRange(location: 13, length: 0)))
         #expect(field.writes == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func escapeCancelsVisibleDictationIncludingAPendingFinal(finishing: Bool) async throws {
+        let session = MemorySession()
+        session.sendFinal = false
+        let field = FakeDestination()
+        let panel = SilentPanel()
+        let controller = DictationController(
+            settings: try isolatedSettings(), providers: [StubProvider(session: session)],
+            panel: panel, microphone: { StubMicrophone {} },
+            insertion: { TextInsertion(destination: field) })
+        controller.handle(.arm)
+        controller.handle(.hold)
+        if finishing {
+            controller.handle(.finish)
+            await session.untilAudioEnds()
+        }
+        #expect(panel.isVisible)
+        controller.handle(.dismiss)
+        #expect(!panel.isVisible)
+        session.output.continuation.yield(.final("late"))
+        await session.untilCancelled()
+        #expect(field.writes == 0)
+        #expect(!panel.isVisible)
+    }
+
+    @Test func undeliveredTranscriptStaysReadableUntilEscape() async throws {
+        let session = MemorySession()
+        let panel = SilentPanel()
+        let controller = DictationController(
+            settings: try isolatedSettings(), providers: [StubProvider(session: session)],
+            panel: panel, microphone: { StubMicrophone {} }, insertion: { nil })
+        controller.handle(.arm)
+        controller.handle(.hold)
+        controller.handle(.finish)
+        await controller.untilTranscript("finished")
+        #expect(panel.isVisible)
+        #expect(panel.text == "finished")
+        controller.handle(.dismiss)
+        #expect(!panel.isVisible)
+        #expect(controller.recoverableText == "finished")
     }
 
     @Test func wordNavigationPreservesPendingFinal() async throws {
@@ -176,7 +218,7 @@ private final class StubMicrophone: MicrophoneInput {
     let output = AsyncThrowingStream<Data, Error>.makeStream()
     let started: () -> Void
     init(started: @escaping () -> Void) { self.started = started }
-    func start(sampleRate: Double, level: @escaping @Sendable (Double) -> Void) throws
+    func start(sampleRate: Double) throws
         -> AsyncThrowingStream<Data, Error>
     {
         self.sampleRate = sampleRate
@@ -188,9 +230,12 @@ private final class StubMicrophone: MicrophoneInput {
 
 @MainActor
 private final class SilentPanel: DictationPresenting {
-    let display = DictationDisplay()
+    var text = ""
     var isVisible = false
-    func show() { isVisible = true }
+    func show(_ text: String) {
+        self.text = text
+        isVisible = true
+    }
     func hide() { isVisible = false }
 }
 

@@ -115,6 +115,39 @@ struct ActivationMonitorTests {
         #expect(input.actions.contains(.handsFree) == canSuppress)
     }
 
+    @Test(arguments: [true, false])
+    func escapeDismissesOnlyTheVisiblePanel(canSuppress: Bool) async throws {
+        let input = try Fixture()
+        #expect(try !input.key(kVK_Escape, .keyDown, [], at: 0, canSuppress: canSuppress))
+        input.panelVisible = true
+        #expect(try !input.key(kVK_Escape, .keyDown, .maskCommand, at: 1, canSuppress: canSuppress))
+        input.settings.recordingBinding = true
+        #expect(try !input.key(kVK_Escape, .keyDown, [], at: 2, canSuppress: canSuppress))
+        input.settings.recordingBinding = false
+        #expect(
+            try input.key(kVK_Escape, .keyDown, [], at: 3, canSuppress: canSuppress) == canSuppress)
+        input.panelVisible = false
+        #expect(
+            try input.key(kVK_Escape, .keyDown, [], at: 3.1, canSuppress: canSuppress)
+                == canSuppress)
+        #expect(
+            try input.key(kVK_Escape, .keyUp, [], at: 3.2, canSuppress: canSuppress) == canSuppress)
+        await input.drain()
+        #expect(input.actions == [.dismiss])
+    }
+
+    @Test func escapeDuringHeldOptionPreventsFinishOnRelease() async throws {
+        let input = try Fixture()
+        try input.flag(kVK_Option, UInt64(NX_DEVICELALTKEYMASK), at: 0)
+        await input.drain()
+        input.panelVisible = true
+        #expect(try input.key(kVK_Escape, .keyDown, .maskAlternate, at: 0.4, canSuppress: true))
+        try input.flag(kVK_Option, 0, at: 0.5)
+        await input.drain()
+        #expect(input.actions.last == .dismiss)
+        #expect(!input.actions.contains(.finish))
+    }
+
     @Test func alternateSidesDoNotFormDoubleTap() async throws {
         let input = try Fixture()
         try input.flag(kVK_Option, UInt64(NX_DEVICELALTKEYMASK), at: 0)
@@ -142,8 +175,10 @@ private final class Fixture {
     let settings: VoiceSettings
     let origin = ProcessInfo.processInfo.systemUptime
     var actions: [ActivationGesture.Action] = []
-    lazy var input = ActivationMonitor(settings: settings) { [weak self] in self?.actions.append($0)
-    }
+    var panelVisible = false
+    lazy var input = ActivationMonitor(
+        settings: settings, canDismiss: { [weak self] in self?.panelVisible == true },
+        onAction: { [weak self] in self?.actions.append($0) })
 
     init() throws {
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))

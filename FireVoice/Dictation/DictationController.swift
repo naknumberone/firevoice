@@ -13,6 +13,7 @@ final class DictationController {
         var run: StreamRun?
         var delivery: Task<Void, Never>?
         var insertion: TextInsertion?
+        var preview = ""
         var handsFree = false
         var stopping = false
         init(provider: any TranscriptionProvider, terms: [String], input: any MicrophoneInput) {
@@ -30,7 +31,9 @@ final class DictationController {
     private var candidate: Attempt?
     private var attempt: Attempt?
     private(set) var recoverableText = ""
-    lazy var keyboard = ActivationMonitor(settings: settings) { [weak self] in self?.handle($0) }
+    lazy var keyboard = ActivationMonitor(
+        settings: settings, canDismiss: { [weak self] in self?.panel.isVisible == true },
+        onAction: { [weak self] in self?.handle($0) })
 
     private var configurationChanges: AnyCancellable?
 
@@ -69,6 +72,11 @@ final class DictationController {
         case .hold: activate(handsFree: false)
         case .handsFree: activate(handsFree: true)
         case .finish: finish()
+        case .dismiss:
+            candidate?.microphone.stop()
+            candidate = nil
+            cancelActive()
+            panel.hide()
         case .cancel:
             if let candidate {
                 candidate.microphone.stop()
@@ -88,16 +96,8 @@ final class DictationController {
             provider: provider, terms: settings.terms, input: makeMicrophone())
         candidate = current
         current.insertion = captureInsertion()
-        let id = current.id
         do {
-            let meter: @Sendable (Double) -> Void = { [weak self] value in
-                Task { @MainActor in
-                    guard let self, self.attempt?.id == id else { return }
-                    self.panel.display.level = value
-                }
-            }
-            current.audio = try current.microphone.start(
-                sampleRate: provider.sampleRate, level: meter)
+            current.audio = try current.microphone.start(sampleRate: provider.sampleRate)
         } catch { current.captureError = error }
     }
 
@@ -109,11 +109,7 @@ final class DictationController {
         }
         guard let current = attempt else { return }
         current.handsFree = handsFree
-        let display = panel.display
-        display.status = handsFree ? "Hands-free" : "Listening"
-        display.finished = false
-        if current.run == nil { display.text = "" }
-        panel.show()
+        showPreview(current)
         guard let audio = current.audio else {
             fail(current.captureError ?? DictationError("Microphone unavailable."))
             return
@@ -139,12 +135,20 @@ final class DictationController {
         current.stopping = true
         current.run?.expectFinal()
         current.microphone.stop()
-        panel.display.status = "Finishing…"
+        showPreview(current)
     }
 
     private func preview(_ text: String) {
-        panel.display.text = text
-        if let attempt, attempt.handsFree { _ = attempt.insertion?.preview(text) }
+        guard let attempt else { return }
+        attempt.preview = text
+        showPreview(attempt)
+        if attempt.handsFree { attempt.insertion?.preview(text) }
+    }
+
+    private func showPreview(_ current: Attempt) {
+        let status =
+            current.stopping ? "Finishing…" : (current.handsFree ? "Hands-free" : "Listening")
+        panel.show(current.preview.isEmpty ? status : current.preview)
     }
 
     private func complete(_ text: String) {
@@ -154,11 +158,8 @@ final class DictationController {
             let inserted = await current.insertion?.finish(text) == true
             guard attempt === current else { return }
             attempt = nil
-            panel.display.text = text
-            panel.display.status = "Transcript"
-            panel.display.finished = true
             recoverableText = text
-            if text.isEmpty || inserted { panel.hide() }
+            if text.isEmpty || inserted { panel.hide() } else { panel.show(text) }
         }
     }
 
@@ -168,10 +169,12 @@ final class DictationController {
         current?.microphone.stop()
         current?.run?.cancel()
         if candidate == nil { keyboard.reset() }
-        panel.display.status = error.localizedDescription
-        panel.display.finished = true
-        if !panel.display.text.isEmpty { recoverableText = panel.display.text }
-        panel.show()
+        if let draft = current?.preview, !draft.isEmpty {
+            recoverableText = draft
+            panel.show(error.localizedDescription + "\n" + draft)
+        } else {
+            panel.show(error.localizedDescription)
+        }
     }
 
     func shutdown() {
@@ -184,7 +187,7 @@ final class DictationController {
     private func cancelActive() {
         guard let current = attempt else { return }
         attempt = nil
-        if current.run != nil, !panel.display.text.isEmpty { recoverableText = panel.display.text }
+        if !current.preview.isEmpty { recoverableText = current.preview }
         current.microphone.stop()
         current.run?.cancel()
         current.delivery?.cancel()

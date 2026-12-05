@@ -2,7 +2,7 @@ import Foundation
 
 struct ActivationGesture {
     enum Event { case down, release, space, timer, chord }
-    enum Action { case arm, hold, handsFree, finish, cancel }
+    enum Action { case arm, hold, handsFree, finish, cancel, dismiss }
     private enum State {
         case idle
         case pressed(Double, second: Bool)
