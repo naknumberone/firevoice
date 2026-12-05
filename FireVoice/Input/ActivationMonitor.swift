@@ -1,0 +1,140 @@
+import AppKit
+import Carbon.HIToolbox
+import IOKit.hidsystem
+
+@MainActor
+final class ActivationMonitor {
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var activeTap = false
+    private var gesture = ActivationGesture()
+    private var timer: Task<Void, Never>?
+    private var down = false
+    private var hiddenKeys: Set<UInt16> = []
+    private let settings: VoiceSettings
+    var onAction: (ActivationGesture.Action) -> Void
+
+    init(settings: VoiceSettings, onAction: @escaping (ActivationGesture.Action) -> Void) {
+        self.settings = settings
+        self.onAction = onAction
+    }
+
+    func install() {
+        guard tap == nil else { return }
+        let mask: CGEventMask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(0) {
+            $0 | (1 << $1.rawValue)
+        }
+        let callback: CGEventTapCallBack = { _, type, event, context in
+            guard let context else { return Unmanaged.passUnretained(event) }
+            let consumed = MainActor.assumeIsolated {
+                let owner = Unmanaged<ActivationMonitor>.fromOpaque(context).takeUnretainedValue()
+                return owner.consume(type, event)
+            }
+            return consumed ? nil : Unmanaged.passUnretained(event)
+        }
+        for mode: CGEventTapOptions in [.defaultTap, .listenOnly] {
+            guard
+                let port = CGEvent.tapCreate(
+                    tap: .cgSessionEventTap, place: .headInsertEventTap, options: mode,
+                    eventsOfInterest: mask, callback: callback,
+                    userInfo: Unmanaged.passUnretained(self).toOpaque()
+                )
+            else { continue }
+            tap = port
+            activeTap = mode == .defaultTap
+            source = CFMachPortCreateRunLoopSource(nil, port, 0)
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            CGEvent.tapEnable(tap: port, enable: true)
+            break
+        }
+    }
+
+    func stop() {
+        reset()
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap { CFMachPortInvalidate(tap) }
+        tap = nil
+        source = nil
+    }
+
+    func reset() {
+        timer?.cancel()
+        gesture = ActivationGesture()
+        down = false
+        hiddenKeys.removeAll()
+        onAction(.cancel)
+    }
+
+    private func consume(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            reset()
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return false
+        }
+        guard !settings.recordingBinding else { return false }
+        let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+        if type == .keyUp, hiddenKeys.remove(code) != nil {
+            if case .shortcut(let key, _, _) = settings.binding, key == code {
+                down = false
+                process(.release)
+            }
+            return true
+        }
+        if hiddenKeys.contains(code) { return true }
+        if let consumed = activation(type, event, code) { return consumed }
+        if type == .keyDown, down, code == kVK_Space, activeTap,
+            process(.space).contains(.handsFree)
+        {
+            hiddenKeys.insert(code)
+            return true
+        }
+        if type == .keyDown || type == .flagsChanged { process(.chord) }
+        return false
+    }
+
+    private func activation(_ type: CGEventType, _ event: CGEvent, _ code: UInt16) -> Bool? {
+        switch settings.binding {
+        case .leftOption, .rightOption:
+            let left = settings.binding == .leftOption
+            let key = UInt16(left ? kVK_Option : kVK_RightOption)
+            if type == .flagsChanged, code == key {
+                let flag = UInt64(left ? NX_DEVICELALTKEYMASK : NX_DEVICERALTKEYMASK)
+                let pressed = event.flags.rawValue & flag != 0
+                guard down != pressed else { return false }
+                down = pressed
+                if !pressed
+                    || event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskShift])
+                {
+                    process(pressed ? .down : .release)
+                }
+                return false
+            }
+        case .shortcut(let key, let modifiers, _):
+            if type == .flagsChanged { return false }
+            if type == .keyDown, code == key, activeTap,
+                event.flags.rawValue & ShortcutRecorder.modifierMask == modifiers
+            {
+                down = true
+                hiddenKeys.insert(code)
+                process(.down)
+                return true
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    private func process(_ input: ActivationGesture.Event) -> [ActivationGesture.Action] {
+        let now = ProcessInfo.processInfo.systemUptime
+        let actions = gesture.handle(input, at: now)
+        actions.forEach(onAction)
+        timer?.cancel()
+        if let deadline = gesture.deadline {
+            timer = Task {
+                try? await Task.sleep(for: .seconds(max(0, deadline - now)))
+                if !Task.isCancelled { process(.timer) }
+            }
+        }
+        return actions
+    }
+}

@@ -19,10 +19,7 @@ struct SettingsView: View {
                     Text("Dictation").font(.largeTitle.bold())
                     Form {
                         Section("Keyboard") {
-                            Picker("Activation key", selection: $settings.binding) {
-                                Text("Left Option").tag(ActivationBinding.leftOption)
-                                Text("Right Option").tag(ActivationBinding.rightOption)
-                            }
+                            ActivationPicker(settings: settings)
                         }
                         Section("Transcription") {
                             Picker("Provider", selection: $settings.providerID) {

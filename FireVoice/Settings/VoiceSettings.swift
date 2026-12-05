@@ -16,6 +16,7 @@ enum ActivationBinding: Codable, Equatable, Hashable {
 
 @MainActor
 final class VoiceSettings: ObservableObject {
+    @Published var recordingBinding = false
     private let defaults: UserDefaults
     @Published private(set) var terms: [String]
     @Published var binding: ActivationBinding {
