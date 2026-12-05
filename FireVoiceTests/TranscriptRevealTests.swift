@@ -89,6 +89,59 @@ struct TranscriptRevealTests {
         surface.clear()
     }
 
+    @MainActor @Test func capsuleTracksVoiceAndStopsMovingAfterRelease() async throws {
+        let surface = TranscriptSurface(frame: .zero)
+        defer { surface.clear() }
+        let meter = MicrophoneMeter()
+        let content = DictationContent.recording("", meter)
+        let size = surface.update(content, limit: 360, reduceMotion: false)
+        #expect(size == NSSize(width: 62, height: 26))
+        let indicator = try #require(
+            surface.subviews.compactMap { $0 as? RecordingIndicator }.first)
+        let scroll = try #require(surface.subviews.compactMap { $0 as? NSScrollView }.first)
+        #expect(!indicator.isHidden && scroll.isHidden)
+        let lastBar = try #require(indicator.layer?.sublayers?.last)
+        let restingHeight = lastBar.bounds.height
+        meter.publish(meanSquare: 0.1)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while lastBar.bounds.height == restingHeight, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(lastBar.bounds.height > restingHeight)
+
+        let processing = surface.update(.processing(""), limit: 360, reduceMotion: false)
+        #expect(processing == size)
+        #expect(scroll.isHidden && !indicator.isHidden)
+        #expect(lastBar.bounds.height == restingHeight)
+
+        let reduced = surface.update(
+            .recording("Swift", MicrophoneMeter()), limit: 360,
+            reduceMotion: true, reduceTransparency: true)
+        #expect(reduced.width > size.width && reduced.width < 120)
+        #expect(!scroll.isHidden)
+        let editor = try #require(scroll.documentView as? NSTextView)
+        let font = try #require(
+            editor.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        #expect(font.pointSize == 13)
+        surface.update(.transcript("Swift"), limit: 360, reduceMotion: true)
+        #expect(indicator.isHidden && !scroll.isHidden)
+    }
+
+    @Test func meterBoundsSilenceAndLoudSpeechAndKeepsOnlyTheLatestLevel() async {
+        let meter = MicrophoneMeter()
+        var iterator = meter.levels.makeAsyncIterator()
+        meter.publish(meanSquare: 0)
+        #expect(await iterator.next() == 0)
+        meter.publish(meanSquare: 0.001)
+        let speech = await iterator.next() ?? 0
+        #expect(speech > 0 && speech < 1)
+        meter.publish(meanSquare: 0)
+        meter.publish(meanSquare: 1)
+        #expect(await iterator.next() == 1)
+        meter.finish()
+        #expect(await iterator.next() == nil)
+    }
+
     @MainActor @Test func longTranscriptsWrapAndKeepTheLastLineVisible() throws {
         let surface = TranscriptSurface(frame: .zero)
         let short = surface.update(.transcript("Привет"), limit: 280, reduceMotion: true)

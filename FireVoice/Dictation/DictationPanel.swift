@@ -237,7 +237,7 @@ final class TranscriptSurface: NSView {
                 layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: word.range)
             } else {
                 layout.addTemporaryAttribute(
-                    .foregroundColor, value: ink.withAlphaComponent(alpha),
+                    .foregroundColor, value: ink.withAlphaComponent(alpha * ink.alphaComponent),
                     forCharacterRange: word.range)
             }
             return alpha == 1
