@@ -19,17 +19,6 @@ struct FireVoiceTests {
                 == .text(kAXSecureTextFieldSubrole))
     }
 
-    @MainActor @Test func preparesOnlyEditorsThatNeedManualAccessibility() {
-        #expect(!AccessibilityDestination.needsManualAccessibility(enabled: nil, focusedRole: nil))
-        #expect(!AccessibilityDestination.needsManualAccessibility(enabled: true, focusedRole: nil))
-        #expect(
-            !AccessibilityDestination.needsManualAccessibility(
-                enabled: false, focusedRole: kAXTextAreaRole))
-        #expect(
-            AccessibilityDestination.needsManualAccessibility(
-                enabled: false, focusedRole: kAXGroupRole))
-    }
-
     @Test func selectionSurvivesDraftAndEmptyFinal() {
         let field = FieldState(value: "a🪶bc", range: NSRange(location: 1, length: 2))
         var draft = DictatedRange(start: field)

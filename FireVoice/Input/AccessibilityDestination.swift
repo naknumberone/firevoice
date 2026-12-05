@@ -11,27 +11,13 @@ final class AccessibilityDestination: TextDestination {
     private let document: AXTextAttribute
     private static let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
 
-    static func needsManualAccessibility(enabled: Bool?, focusedRole: @autoclosure () -> String?)
-        -> Bool
-    {
-        guard enabled == false else { return false }
-        return !textRoles.contains(focusedRole() ?? "")
-    }
-
     static func prepare(_ application: NSRunningApplication?) {
         guard AXIsProcessTrusted(), let application,
             application.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return }
         let app = AXUIElementCreateApplication(application.processIdentifier)
         let key = "AXManualAccessibility"
-        func focusedRole() -> String? {
-            guard let field = element(app, kAXFocusedUIElementAttribute) else { return nil }
-            return attribute(field, kAXRoleAttribute) as? String
-        }
-        guard
-            needsManualAccessibility(
-                enabled: attribute(app, key) as? Bool, focusedRole: focusedRole())
-        else { return }
+        guard Self.attribute(app, key) as? Bool == false else { return }
         AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanTrue)
     }
 
