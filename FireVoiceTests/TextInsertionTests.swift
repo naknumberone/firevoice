@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import FireVoice
@@ -6,93 +6,151 @@ import Testing
 @MainActor
 struct TextInsertionTests {
     @Test(arguments: ["", "  \n"])
-    func silentDictationPreservesSelectedCode(_ transcript: String) throws {
+    func silentDictationPreservesSelectedCode(_ transcript: String) async throws {
         let field = FakeDestination()
         let original = FieldState(value: "old()", range: NSRange(location: 0, length: 5))
         field.state = original
         let insertion = try #require(TextInsertion(destination: field))
-        #expect(!insertion.apply(transcript, final: true))
+        #expect(!(await insertion.finish(transcript)))
         #expect(field.state == original)
         #expect(field.writes == 0)
     }
 
-    @Test func changedSelectionSurvivesPendingFinal() throws {
+    @Test func changedSelectionSurvivesPendingFinal() async throws {
         let field = FakeDestination()
         field.state = FieldState(value: "one two", range: NSRange(location: 0, length: 3))
         let insertion = try #require(TextInsertion(destination: field))
         let changed = FieldState(value: "one two", range: NSRange(location: 4, length: 3))
         field.state = changed
-        #expect(!insertion.apply("three", final: true))
+        #expect(!(await insertion.finish("three")))
         #expect(field.state == changed)
         #expect(field.writes == 0)
     }
 
-    @Test func ambiguousWriteIsNeverRetried() throws {
+    @Test func ambiguousWriteIsNeverRetried() async throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
         field.writeResult = false
-        #expect(!insertion.apply("draft", final: false))
-        #expect(!insertion.apply("final", final: true))
+        #expect(!insertion.preview("draft"))
+        #expect(!(await insertion.finish("final")))
         #expect(field.writes == 1)
     }
 
-    @Test func fallbackWaitsForFinalAndRechecksFocus() throws {
+    @Test func fallbackWaitsForFinalAndRechecksFocus() async throws {
         let field = FakeDestination()
         field.supportsWriting = false
         let insertion = try #require(TextInsertion(destination: field))
-        #expect(!insertion.apply("draft", final: false))
+        #expect(!insertion.preview("draft"))
+        field.allowsPaste = true
         field.state = nil
-        #expect(!insertion.apply("final", final: true))
+        #expect(!(await insertion.finish("final")))
+        #expect(field.pastes == 0)
         #expect(field.writes == 0)
     }
 
-    @Test func fieldWithoutWritableRangeGetsOnlyFinal() throws {
+    @Test func fieldWithoutWritableRangeGetsOnlyFinal() async throws {
         let field = FakeDestination()
         field.supportsRange = false
         let insertion = try #require(TextInsertion(destination: field))
-        #expect(!insertion.apply("draft", final: false))
+        #expect(!insertion.preview("draft"))
         #expect(field.state?.value == "")
-        #expect(insertion.apply("final", final: true))
+        #expect(await insertion.finish("final"))
         #expect(field.state?.value == "final")
     }
 
-    @Test func unavailableDirectWriteLeavesBusyEditorAndClipboardUntouched() throws {
+    @Test func unavailableDirectWriteLeavesBusyEditorAndClipboardUntouched() async throws {
         let field = FakeDestination()
         field.supportsWriting = false
         let insertion = try #require(TextInsertion(destination: field))
-        #expect(!insertion.apply("final", final: true))
+        #expect(!(await insertion.finish("final")))
         #expect(field.state?.value == "")
         #expect(field.writes == 0)
     }
 
-    @Test func finalReplacesEarlierDraftOnlyOnce() throws {
+    @Test func finalPastesOverOnlyTheOriginalSelectionAndRestoresClipboard() async throws {
+        let field = FakeDestination()
+        field.state = FieldState(value: "Use 🧪 here", range: NSRange(location: 4, length: 2))
+        field.supportsWriting = false
+        field.allowsPaste = true
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(!insertion.preview("draft"))
+        #expect(await insertion.finish("Swift"))
+        #expect(field.state?.value == "Use Swift here")
+        #expect(field.pastes == 1)
+        #expect(field.restores == 1)
+        #expect(!(await insertion.finish("duplicate")))
+    }
+
+    @Test func delayedEditorAcknowledgmentDoesNotDuplicateTextOrLoseTheFinal() async throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
-        #expect(insertion.apply("Fire", final: false))
-        #expect(insertion.apply("Fire Voice", final: true))
+        field.delayed = true
+        _ = insertion.preview("Fire")
+        #expect(await insertion.finish("Fire Voice"))
+        #expect(field.state?.value == "Fire Voice")
+        #expect(field.writes == 2)
+        #expect(field.pastes == 0)
+    }
+
+    @Test func pasteWorksWithAnEmptyClipboard() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        let swap = try #require(PasteboardSwap("first", board: board))
+        #expect(board.string(forType: .string) == "first")
+        swap.restore()
+        #expect(board.string(forType: .string) == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func clipboardRestorationRespectsNewCopies(changed: Bool) throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let item = NSPasteboardItem()
+        item.setString("original", forType: .string)
+        item.setData(Data([7, 8]), forType: .rtf)
+        board.clearContents()
+        #expect(board.writeObjects([item]))
+        #expect(board.string(forType: .string) == "original")
+        let swap = try #require(PasteboardSwap("dictated", board: board))
+        #expect(board.string(forType: .string) == "dictated")
+        if changed {
+            board.clearContents()
+            board.setString("new copy", forType: .string)
+        }
+        swap.restore()
+        #expect(board.string(forType: .string) == (changed ? "new copy" : "original"))
+        if !changed { #expect(board.data(forType: .rtf) == Data([7, 8])) }
+    }
+
+    @Test func finalReplacesEarlierDraftOnlyOnce() async throws {
+        let field = FakeDestination()
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(insertion.preview("Fire"))
+        #expect(await insertion.finish("Fire Voice"))
         #expect(field.state?.value == "Fire Voice")
         #expect(field.writes == 2)
     }
 
-    @Test func unchangedFinalClosesTheInsertion() throws {
+    @Test func unchangedFinalClosesTheInsertion() async throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
-        #expect(insertion.apply("term", final: false))
-        #expect(insertion.apply("term", final: true))
-        #expect(!insertion.apply("late correction", final: true))
+        #expect(insertion.preview("term"))
+        #expect(await insertion.finish("term"))
+        #expect(!(await insertion.finish("late correction")))
         #expect(field.state?.value == "term")
         #expect(field.writes == 1)
     }
 
-    @Test func returningToFieldAfterObservedFocusLossDoesNotResumeWrites() throws {
+    @Test func returningToFieldAfterObservedFocusLossDoesNotResumeWrites() async throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
-        #expect(insertion.apply("draft", final: false))
+        #expect(insertion.preview("draft"))
         let prior = field.state
         field.state = nil
-        #expect(!insertion.apply("longer draft", final: false))
+        #expect(!insertion.preview("longer draft"))
         field.state = prior
-        #expect(!insertion.apply("final", final: true))
+        #expect(!(await insertion.finish("final")))
         #expect(field.writes == 1)
     }
 }
@@ -104,12 +162,34 @@ final class FakeDestination: TextDestination {
     var supportsRange = true
     var writeResult = true
     var writes = 0
+    var pastes = 0
+    var restores = 0
+    var allowsPaste = false
+    var delayed = false
+
+    func paste(_ text: String, replacing original: FieldState) -> (() -> Void)? {
+        guard allowsPaste, state == original else { return nil }
+        pastes += 1
+        let result = (original.value as NSString).replacingCharacters(
+            in: original.range, with: text)
+        state = FieldState(
+            value: result,
+            range: NSRange(location: original.range.location + text.utf16.count, length: 0))
+        return { self.restores += 1 }
+    }
 
     func read() -> FieldState? { state }
     func write(_ edit: FieldEdit, from original: FieldState) -> Bool {
         writes += 1
         guard writeResult else { return false }
-        state = edit.after
+        if delayed {
+            Task {
+                await Task.yield()
+                state = edit.after
+            }
+        } else {
+            state = edit.after
+        }
         return true
     }
 }

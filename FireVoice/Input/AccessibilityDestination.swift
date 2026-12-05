@@ -9,6 +9,15 @@ final class AccessibilityDestination: TextDestination {
     private let pid: pid_t
     private let document: String?
 
+    static func prepare(_ application: NSRunningApplication?) {
+        guard AXIsProcessTrusted(), let application,
+            application.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        let app = AXUIElementCreateApplication(application.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+
     init?() {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
             let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
@@ -38,10 +47,14 @@ final class AccessibilityDestination: TextDestination {
             [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role),
             Self.attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
             Self.attribute(field, kAXEnabledAttribute) as? Bool == true,
-            let value = Self.attribute(field, kAXValueAttribute) as? String,
-            let raw = Self.attribute(field, kAXSelectedTextRangeAttribute),
-            CFGetTypeID(raw) == AXValueGetTypeID()
+            let value = Self.attribute(field, kAXValueAttribute) as? String
         else { return nil }
+        guard let raw = Self.attribute(field, kAXSelectedTextRangeAttribute) else {
+            guard value.isEmpty, Self.attribute(field, kAXNumberOfCharactersAttribute) as? Int == 0
+            else { return nil }
+            return FieldState(value: "", range: NSRange(location: 0, length: 0))
+        }
+        guard CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
         let axRange = unsafeDowncast(raw, to: AXValue.self)
         guard AXValueGetType(axRange) == .cfRange, AXValueGetValue(axRange, .cfRange, &range),
@@ -62,7 +75,47 @@ final class AccessibilityDestination: TextDestination {
                 read() == FieldState(value: original.value, range: edit.range)
             else { return false }
         }
-        return set(kAXSelectedTextAttribute, edit.replacement as CFString) && read() == edit.after
+        return set(kAXSelectedTextAttribute, edit.replacement as CFString)
+    }
+
+    func paste(_ text: String, replacing original: FieldState) -> (() -> Void)? {
+        guard let item = pasteMenuItem(), read() == original,
+            let swap = PasteboardSwap(text)
+        else { return nil }
+        guard Self.attribute(item, kAXEnabledAttribute) as? Bool == true, read() == original,
+            swap.ownsClipboard
+        else {
+            swap.restore()
+            return nil
+        }
+        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        guard result == .success || result == .cannotComplete else {
+            swap.restore()
+            return nil
+        }
+        return swap.restore
+    }
+
+    private func pasteMenuItem() -> AXUIElement? {
+        guard let bar = Self.element(app, kAXMenuBarAttribute) else { return nil }
+        func children(_ element: AXUIElement) -> [AXUIElement] {
+            Self.attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        }
+        for title in children(bar) {
+            guard let menu = children(title).first else { continue }
+            let commands = children(menu).filter {
+                Self.attribute($0, kAXMenuItemCmdModifiersAttribute) as? Int == 0
+            }
+            func shortcut(_ item: AXUIElement) -> String? {
+                (Self.attribute(item, kAXMenuItemCmdCharAttribute) as? String)?.lowercased()
+            }
+            if commands.contains(where: { shortcut($0) == "c" }),
+                let paste = commands.first(where: { shortcut($0) == "v" })
+            {
+                return paste
+            }
+        }
+        return nil
     }
 
     var supportsRange: Bool { settable(kAXSelectedTextRangeAttribute) }

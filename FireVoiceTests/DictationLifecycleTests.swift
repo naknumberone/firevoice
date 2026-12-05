@@ -40,6 +40,7 @@ struct DictationLifecycleTests {
         controller.handle(.hold)
         controller.handle(.finish)
         await soniox.untilCancelled()
+        await controller.untilTranscript("finished")
         #expect(controller.recoverableText == "finished")
     }
 
@@ -94,6 +95,8 @@ struct DictationLifecycleTests {
         await session.untilAudioEnds()
         session.output.continuation.yield(.final("WebSocket"))
         await session.untilCancelled()
+        await controller.untilTranscript("WebSocket")
+        #expect(!panel.isVisible)
         #expect(
             field.state
                 == FieldState(value: "Use WebSocket here", range: NSRange(location: 13, length: 0)))
@@ -115,7 +118,7 @@ struct DictationLifecycleTests {
                 return TextInsertion(destination: field)
             })
         controller.handle(.arm)
-        #expect(steps == ["microphone", "editor"])
+        #expect(steps == ["editor", "microphone"])
         controller.handle(.hold)
         controller.handle(.finish)
         controller.handle(.arm)
@@ -123,6 +126,7 @@ struct DictationLifecycleTests {
         await session.untilAudioEnds()
         session.output.continuation.yield(.final("first phrase"))
         await session.untilCancelled()
+        await controller.untilTranscript("first phrase")
         #expect(field.state?.value == "first phrase")
         #expect(field.writes == 1)
     }
@@ -146,6 +150,7 @@ struct DictationLifecycleTests {
         first.output.continuation.yield(.final("stale"))
         controller.handle(.finish)
         await next.untilCancelled()
+        await controller.untilTranscript("finished")
         #expect(field.state?.value == "finished")
         #expect(field.writes == 1)
     }
@@ -184,8 +189,9 @@ private final class StubMicrophone: MicrophoneInput {
 @MainActor
 private final class SilentPanel: DictationPresenting {
     let display = DictationDisplay()
-    func show() {}
-    func hide() {}
+    var isVisible = false
+    func show() { isVisible = true }
+    func hide() { isVisible = false }
 }
 
 extension MemorySession {
@@ -199,5 +205,13 @@ extension MemorySession {
         let deadline = ContinuousClock.now + .seconds(2)
         while !cancelled, ContinuousClock.now < deadline { await Task.yield() }
         #expect(cancelled)
+    }
+}
+
+extension DictationController {
+    fileprivate func untilTranscript(_ text: String) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while recoverableText != text, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(recoverableText == text)
     }
 }

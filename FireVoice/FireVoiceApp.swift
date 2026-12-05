@@ -45,6 +45,7 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         observeProviderSelection(controller.settings, keys: .shared)
+        AccessibilityDestination.prepare(NSWorkspace.shared.frontmostApplication)
         controller.refreshKeyboard()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(frontmostAppChanged),
@@ -52,6 +53,7 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func frontmostAppChanged(_ notification: Notification) {
+        AccessibilityDestination.prepare(NSWorkspace.shared.frontmostApplication)
         if controller.keyboard.mode != .active { controller.refreshKeyboard() }
     }
 
