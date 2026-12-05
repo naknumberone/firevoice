@@ -178,13 +178,13 @@ final class DictationController {
 
     private func complete(_ text: String) {
         guard let current = attempt else { return }
+        recoverableText = text
         current.delivery = Task { [weak self, weak current] in
             guard let self, let current, attempt === current else { return }
             if current.insertion == nil { current.trace.record("delivery.noTarget") }
             let inserted = await current.insertion?.finish(text) == true
             guard attempt === current else { return }
             attempt = nil
-            recoverableText = text
             current.trace.record(inserted ? "delivery.inserted" : "delivery.notInserted")
             if text.isEmpty || inserted {
                 panel.hide()
@@ -222,7 +222,7 @@ final class DictationController {
         guard let current = attempt else { return }
         attempt = nil
         current.trace.record("attempt.cancelled")
-        if !current.preview.isEmpty { recoverableText = current.preview }
+        if current.delivery == nil, !current.preview.isEmpty { recoverableText = current.preview }
         current.microphone.stop()
         current.run?.cancel()
         current.delivery?.cancel()

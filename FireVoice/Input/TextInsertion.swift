@@ -119,15 +119,17 @@ final class TextInsertion {
         -> Bool
     {
         let deadline = ContinuousClock.now + .milliseconds(500)
+        let checkValueOnly = final && !expected.hasExactValue(original.value)
         repeat {
-            if final && expected.value != original.value {
+            if checkValueOnly {
                 guard let value = destination.focusedValue else { return false }
-                if value == expected.value { return true }
-                guard value == original.value else { return false }
+                if expected.hasExactValue(value) { return true }
+                guard original.hasExactValue(value) else { return false }
             } else {
                 guard let current = destination.read() else { return false }
                 if current == expected { return true }
-                guard current.value == original.value || current.value == expected.value else {
+                guard original.hasExactValue(current.value) || expected.hasExactValue(current.value)
+                else {
                     return false
                 }
             }

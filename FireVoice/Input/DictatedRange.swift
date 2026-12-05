@@ -3,6 +3,14 @@ import Foundation
 struct FieldState: Equatable {
     let value: String
     let range: NSRange
+
+    func hasExactValue(_ text: String) -> Bool {
+        value.utf16.elementsEqual(text.utf16)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.range == rhs.range && lhs.hasExactValue(rhs.value)
+    }
 }
 
 struct FieldEdit {

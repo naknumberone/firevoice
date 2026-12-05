@@ -28,10 +28,7 @@ struct DictationLifecycleTests {
         openAIMicrophone.output.continuation.yield(Data([1, 2]))
         settings.providerID = "soniox"
         controller.handle(.finish)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while controller.recoverableText.isEmpty, ContinuousClock.now < deadline {
-            await Task.yield()
-        }
+        await wait { field.state?.value == "Use SwiftUI" }
         #expect(field.state?.value == "Use SwiftUI")
         #expect(field.writes == 1)
 
@@ -40,7 +37,7 @@ struct DictationLifecycleTests {
         controller.handle(.hold)
         controller.handle(.finish)
         await soniox.untilCancelled()
-        await controller.untilTranscript("finished")
+        await wait { controller.recoverableText == "finished" }
         #expect(controller.recoverableText == "finished")
     }
 
@@ -53,12 +50,13 @@ struct DictationLifecycleTests {
         let log = DictationLog(url: url)
         let session = MemorySession()
         session.sendFinal = false
+        let panel = SilentPanel()
         let text = "Private spoken sentence"
         let field = FakeDestination()
         field.state = FieldState(value: "Private document", range: NSRange(location: 0, length: 0))
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
-            panel: SilentPanel(), microphone: { StubMicrophone {} },
+            panel: panel, microphone: { StubMicrophone {} },
             trace: DictationTrace(log: log),
             insertion: { trace in
                 fieldAvailable ? TextInsertion(destination: field, trace: trace) : nil
@@ -68,7 +66,7 @@ struct DictationLifecycleTests {
         controller.handle(.finish)
         await session.untilAudioEnds()
         session.output.continuation.yield(.final(text))
-        await controller.untilTranscript(text)
+        await wait { fieldAvailable ? !panel.isVisible : panel.text == text }
         log.flush()
         let lines = try String(contentsOf: url, encoding: .utf8)
         for event in [
@@ -153,7 +151,7 @@ struct DictationLifecycleTests {
         await session.untilAudioEnds()
         session.output.continuation.yield(.final("WebSocket"))
         await session.untilCancelled()
-        await controller.untilTranscript("WebSocket")
+        await wait { !panel.isVisible }
         #expect(!panel.isVisible)
         #expect(
             field.state
@@ -195,12 +193,40 @@ struct DictationLifecycleTests {
         controller.handle(.arm)
         controller.handle(.hold)
         controller.handle(.finish)
-        await controller.untilTranscript("finished")
+        await wait { panel.text == "finished" }
         #expect(panel.isVisible)
         #expect(panel.text == "finished")
         controller.handle(.dismiss)
         #expect(!panel.isVisible)
         #expect(controller.recoverableText == "finished")
+    }
+
+}
+
+extension DictationLifecycleTests {
+    @Test func dismissDuringPasteConfirmationKeepsTheFinalTranscript() async throws {
+        let session = MemorySession()
+        session.sendFinal = false
+        let field = FakeDestination()
+        field.allowsPaste = true
+        field.ignoresPaste = true
+        let panel = SilentPanel()
+        let controller = DictationController(
+            settings: try isolatedSettings(), providers: [StubProvider(session: session)],
+            panel: panel, microphone: { StubMicrophone {} },
+            insertion: { _ in TextInsertion(destination: field) })
+        controller.handle(.arm)
+        controller.handle(.hold)
+        session.output.continuation.yield(.preview("draft"))
+        await wait { panel.text == "draft" }
+        controller.handle(.finish)
+        await session.untilAudioEnds()
+        session.output.continuation.yield(.final("last word corrected"))
+        await wait { field.pastes == 1 }
+        #expect(field.pastes == 1)
+        #expect(controller.recoverableText == "last word corrected")
+        controller.handle(.dismiss)
+        #expect(controller.recoverableText == "last word corrected")
     }
 
     @Test func wordNavigationPreservesPendingFinal() async throws {
@@ -226,7 +252,7 @@ struct DictationLifecycleTests {
         await session.untilAudioEnds()
         session.output.continuation.yield(.final("first phrase"))
         await session.untilCancelled()
-        await controller.untilTranscript("first phrase")
+        await wait { field.state?.value == "first phrase" }
         #expect(field.state?.value == "first phrase")
         #expect(field.writes == 1)
     }
@@ -250,7 +276,7 @@ struct DictationLifecycleTests {
         first.output.continuation.yield(.final("stale"))
         controller.handle(.finish)
         await next.untilCancelled()
-        await controller.untilTranscript("finished")
+        await wait { field.state?.value == "finished" }
         #expect(field.state?.value == "finished")
         #expect(field.writes == 1)
     }
@@ -311,10 +337,9 @@ extension MemorySession {
     }
 }
 
-extension DictationController {
-    fileprivate func untilTranscript(_ text: String) async {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while recoverableText != text, ContinuousClock.now < deadline { await Task.yield() }
-        #expect(recoverableText == text)
-    }
+@MainActor
+private func wait(until condition: () -> Bool) async {
+    let deadline = ContinuousClock.now + .seconds(2)
+    while !condition(), ContinuousClock.now < deadline { await Task.yield() }
+    #expect(condition())
 }

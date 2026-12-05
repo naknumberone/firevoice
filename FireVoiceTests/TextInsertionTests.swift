@@ -34,6 +34,25 @@ struct TextInsertionTests {
         #expect(!lines.contains("sensitive transcript"))
     }
 
+    @Test func equivalentUnicodeWithDifferentOffsetsInvalidatesTheSelection() async throws {
+        let field = FakeDestination()
+        let selection = NSRange(location: 2, length: 1)
+        field.state = FieldState(value: "\u{e9}ab", range: selection)
+        let insertion = try #require(TextInsertion(destination: field))
+        field.state = FieldState(value: "e\u{301}ab", range: selection)
+        #expect(!(await insertion.finish("replacement")))
+        #expect(field.writes == 0)
+    }
+
+    @Test func deliveryRequiresTheExactUTF16Value() async throws {
+        let field = FakeDestination()
+        field.state = FieldState(value: "x", range: NSRange(location: 0, length: 1))
+        field.allowsPaste = true
+        field.resultOfPaste = "e\u{301}"
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(!(await insertion.finish("\u{e9}")))
+    }
+
     @Test func changedSelectionSurvivesPendingFinal() async throws {
         let field = FakeDestination()
         field.state = FieldState(value: "one two", range: NSRange(location: 0, length: 3))
@@ -252,6 +271,7 @@ final class FakeDestination: TextDestination {
     var restores = 0
     var losesCaretAfterPaste = false
     var allowsPaste = false
+    var resultOfPaste: String?
     var ignoresPaste = false
     var delayed = false
 
@@ -262,7 +282,7 @@ final class FakeDestination: TextDestination {
         let result = (original.value as NSString).replacingCharacters(
             in: original.range, with: text)
         state = FieldState(
-            value: result,
+            value: resultOfPaste ?? result,
             range: NSRange(location: original.range.location + text.utf16.count, length: 0))
         return { self.restores += 1 }
     }
