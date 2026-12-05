@@ -173,7 +173,9 @@ final class DictationController {
     private func showPreview(_ current: Attempt) {
         let status =
             current.stopping ? "Finishing…" : (current.handsFree ? "Hands-free" : "Listening")
-        panel.show(current.preview.isEmpty ? status : current.preview)
+        panel.show(
+            current.preview.isEmpty ? status : current.preview,
+            animatingWords: !current.preview.isEmpty)
     }
 
     private func complete(_ text: String) {
@@ -190,7 +192,7 @@ final class DictationController {
                 panel.hide()
                 current.trace.record("panel.hidden")
             } else {
-                panel.show(text)
+                panel.show(text, animatingWords: true)
                 current.trace.record("panel.retained")
             }
         }
@@ -205,9 +207,9 @@ final class DictationController {
         if candidate == nil { keyboard.reset() }
         if let draft = current?.preview, !draft.isEmpty {
             recoverableText = draft
-            panel.show(error.localizedDescription + "\n" + draft)
+            panel.show(error.localizedDescription + "\n" + draft, animatingWords: false)
         } else {
-            panel.show(error.localizedDescription)
+            panel.show(error.localizedDescription, animatingWords: false)
         }
     }
 

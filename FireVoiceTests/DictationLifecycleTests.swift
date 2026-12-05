@@ -316,7 +316,7 @@ private final class StubMicrophone: MicrophoneInput {
 private final class SilentPanel: DictationPresenting {
     var text = ""
     var isVisible = false
-    func show(_ text: String) {
+    func show(_ text: String, animatingWords: Bool) {
         self.text = text
         isVisible = true
     }
