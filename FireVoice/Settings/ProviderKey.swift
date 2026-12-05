@@ -5,7 +5,7 @@ actor ProviderKey {
     static let shared = ProviderKey(readItem: KeychainItem.read, writeItem: KeychainItem.save)
     private let readItem: @Sendable (String) throws -> String
     private let writeItem: @Sendable (String, String) throws -> Void
-    private var keys: [String: String] = [:]
+    private var keys: [String: Result<String, Error>] = [:]
 
     init(
         readItem: @escaping @Sendable (String) throws -> String,
@@ -15,18 +15,19 @@ actor ProviderKey {
         self.writeItem = writeItem
     }
 
+    func prepare(for provider: String) {
+        if case .success? = keys[provider] { return }
+        keys[provider] = Result { try readItem(provider) }
+    }
+
     func read(for provider: String) throws -> String {
-        if let key = keys[provider] { return key }
-        try Task.checkCancellation()
-        let key = try readItem(provider)
-        if !key.isEmpty { keys[provider] = key }
-        return key
+        try keys[provider]?.get() ?? ""
     }
 
     func save(_ value: String, for provider: String) throws {
         let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
         try writeItem(key, provider)
-        keys[provider] = key.isEmpty ? nil : key
+        keys[provider] = .success(key)
     }
 }
 

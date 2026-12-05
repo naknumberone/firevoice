@@ -5,17 +5,33 @@ import os
 @testable import FireVoice
 
 struct ProviderKeyTests {
-    @Test func simultaneousReadsAndLaterDictationsShareOneReadPerProvider() async throws {
+    @MainActor @Test func launchPreparesOnlyTheSelectedProviderAndSwitchPreparesTheNext()
+        async throws
+    {
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let settings = VoiceSettings(defaults: defaults)
+        settings.providerID = "openai"
         let backend = TestKeychain()
         let keys = backend.makeStore()
-        async let first = keys.read(for: "openai")
-        async let second = keys.read(for: "openai")
-        let pair = try await (first, second)
-        #expect(pair.0 == "first")
-        #expect(pair.1 == "first")
-        #expect(try await keys.read(for: "soniox") == "other")
-        #expect(try await keys.read(for: "openai") == "first")
+        let delegate = VoiceAppDelegate()
+        delegate.observeProviderSelection(settings, keys: keys)
+        for id in ["openai", "soniox"] {
+            settings.providerID = id
+            let deadline = ContinuousClock.now + .seconds(2)
+            while backend.state.withLock({ $0.reads[id] == nil }), ContinuousClock.now < deadline {
+                await Task.yield()
+            }
+            if id == "openai" { #expect(backend.state.withLock { $0.reads } == ["openai": 1]) }
+            _ = try await keys.read(for: id)
+        }
         #expect(backend.state.withLock { $0.reads } == ["openai": 1, "soniox": 1])
+    }
+
+    @Test func dictationCannotStartAKeychainPromptEvenBeforePreparation() async throws {
+        let backend = TestKeychain()
+        let keys = backend.makeStore()
+        _ = try? await keys.read(for: "openai")
+        #expect(backend.state.withLock { $0.reads.isEmpty })
     }
 
     @Test func savingReplacingAndRemovingCannotReuseAnOldKey() async throws {
@@ -34,15 +50,20 @@ struct ProviderKeyTests {
         try await keys.save("", for: "openai")
         #expect(try await keys.read(for: "openai") == "")
         #expect(backend.state.withLock { $0.items["openai"] } == nil)
+        await keys.prepare(for: "soniox")
         #expect(try await keys.read(for: "soniox") == "other")
     }
 
-    @Test func deniedReadCanBeRetried() async throws {
+    @Test func denialIsReusedUntilExplicitPreparationOrSave() async throws {
         let backend = TestKeychain()
         backend.state.withLock { $0.denyReads = true }
         let keys = backend.makeStore()
+        await keys.prepare(for: "openai")
         await #expect(throws: TestKeychain.Denied.self) { try await keys.read(for: "openai") }
         backend.state.withLock { $0.denyReads = false }
+        await #expect(throws: TestKeychain.Denied.self) { try await keys.read(for: "openai") }
+        #expect(backend.state.withLock { $0.reads["openai"] } == 1)
+        await keys.prepare(for: "openai")
         #expect(try await keys.read(for: "openai") == "first")
         #expect(backend.state.withLock { $0.reads["openai"] } == 2)
     }

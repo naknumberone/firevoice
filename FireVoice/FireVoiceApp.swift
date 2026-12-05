@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @main
@@ -31,8 +32,19 @@ struct FireVoiceApp: App {
 @MainActor
 final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
     let controller = DictationController()
+    private var providerSelection: AnyCancellable?
+
+    func observeProviderSelection(_ settings: VoiceSettings, keys: ProviderKey) {
+        providerSelection = settings.$providerID.removeDuplicates().sink { provider in
+            Task { await keys.prepare(for: provider) }
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            return
+        }
+        observeProviderSelection(controller.settings, keys: .shared)
         controller.refreshKeyboard()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(frontmostAppChanged),
