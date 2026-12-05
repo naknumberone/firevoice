@@ -24,7 +24,7 @@ struct DictatedRange {
 
     mutating func edit(field: FieldState, text: String, final: Bool) -> FieldEdit? {
         guard field == expected, final || !deferUntilFinal,
-            !(deferUntilFinal && text.isEmpty),
+            !(deferUntilFinal && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
             Range(owned, in: field.value) != nil
         else { return nil }
 

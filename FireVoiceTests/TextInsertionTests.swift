@@ -5,6 +5,28 @@ import Testing
 
 @MainActor
 struct TextInsertionTests {
+    @Test(arguments: ["", "  \n"])
+    func silentDictationPreservesSelectedCode(_ transcript: String) throws {
+        let field = FakeDestination()
+        let original = FieldState(value: "old()", range: NSRange(location: 0, length: 5))
+        field.state = original
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(!insertion.apply(transcript, final: true))
+        #expect(field.state == original)
+        #expect(field.writes == 0)
+    }
+
+    @Test func changedSelectionSurvivesPendingFinal() throws {
+        let field = FakeDestination()
+        field.state = FieldState(value: "one two", range: NSRange(location: 0, length: 3))
+        let insertion = try #require(TextInsertion(destination: field))
+        let changed = FieldState(value: "one two", range: NSRange(location: 4, length: 3))
+        field.state = changed
+        #expect(!insertion.apply("three", final: true))
+        #expect(field.state == changed)
+        #expect(field.writes == 0)
+    }
+
     @Test func ambiguousWriteIsNeverRetried() throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
