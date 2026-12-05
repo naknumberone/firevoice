@@ -4,12 +4,12 @@ import Testing
 @testable import FireVoice
 
 @MainActor
-struct StreamRunTests {
+struct TranscriptionRunTests {
     @Test func endingBeforeConnectDrainsAudioExactlyOnce() async throws {
         let session = MemorySession()
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
         var final = ""
-        let run = StreamRun { update in
+        let run = TranscriptionRun { update in
             if case .final(let value) = update { final = value }
         }
         run.start(audio: audio.stream) { session }
@@ -26,7 +26,7 @@ struct StreamRunTests {
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
         var updates = 0
         var opened: CheckedContinuation<Void, Never>?
-        let run = StreamRun { _ in updates += 1 }
+        let run = TranscriptionRun { _ in updates += 1 }
         run.start(audio: audio.stream) {
             await withCheckedContinuation { opened = $0 }
             return session
@@ -43,7 +43,7 @@ struct StreamRunTests {
         let session = MemorySession()
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
         var final = ""
-        let run = StreamRun(timeout: .milliseconds(50)) {
+        let run = TranscriptionRun(timeout: .milliseconds(50)) {
             if case .final(let value) = $0 { final = value }
         }
         run.start(audio: audio.stream) { session }
@@ -63,7 +63,7 @@ struct StreamRunTests {
         session.stallSend = true
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
         var errors = 0
-        let run = StreamRun(timeout: .milliseconds(50)) {
+        let run = TranscriptionRun(timeout: .milliseconds(50)) {
             if case .failure = $0 { errors += 1 }
         }
         run.start(audio: audio.stream) { session }
@@ -86,7 +86,7 @@ struct StreamRunTests {
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
         var errors = 0
         var finals = 0
-        let run = StreamRun(timeout: .milliseconds(50)) { update in
+        let run = TranscriptionRun(timeout: .milliseconds(50)) { update in
             if case .failure = update { errors += 1 }
             if case .final = update { finals += 1 }
         }

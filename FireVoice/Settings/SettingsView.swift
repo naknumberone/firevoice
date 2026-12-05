@@ -78,6 +78,12 @@ struct SettingsView: View {
                             }.labelsHidden().fixedSize()
                         }.padding(14)
                         Divider()
+                        Picker("Live transcription", selection: $settings.livePolicy) {
+                            ForEach(LivePolicy.allCases, id: \.self) { policy in
+                                Text(policy.title).tag(policy)
+                            }
+                        }.padding(14)
+                        Divider()
                         ProviderCredentials(
                             providerID: settings.providerID, save: controller.saveKey
                         )

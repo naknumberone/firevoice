@@ -7,11 +7,12 @@ final class DictationController: ObservableObject {
     @MainActor private final class Attempt {
         let id = UUID()
         let provider: any TranscriptionProvider
+        let livePolicy: LivePolicy
         let options: TranscriptionOptions
         let microphone: any MicrophoneInput
         var audio: AsyncThrowingStream<Data, Error>?
         var captureError: Error?
-        var run: StreamRun?
+        var run: TranscriptionRun?
         var delivery: Task<Void, Never>?
         var insertion: TextInsertion?
         var preview = ""
@@ -20,12 +21,13 @@ final class DictationController: ObservableObject {
         var handsFree = false
         var stopping = false
         init(
-            provider: any TranscriptionProvider, terms: [String], input: any MicrophoneInput,
+            provider: any TranscriptionProvider, livePolicy: LivePolicy, terms: [String], input: any MicrophoneInput,
             trace: DictationTrace
         ) {
             self.trace = DictationTrace(log: trace.log, session: id)
             self.microphone = input
             self.provider = provider
+            self.livePolicy = livePolicy
             options = TranscriptionOptions(languages: ["ru", "en"], terms: terms)
         }
     }
@@ -127,7 +129,8 @@ final class DictationController: ObservableObject {
             return
         }
         let current = Attempt(
-            provider: provider, terms: settings.terms, input: makeMicrophone(), trace: trace)
+            provider: provider, livePolicy: settings.livePolicy, terms: settings.terms,
+            input: makeMicrophone(), trace: trace)
         current.trace.record("attempt.armed provider=" + provider.id)
         candidate = current
         current.insertion = captureInsertion(current.trace)
@@ -156,9 +159,13 @@ final class DictationController: ObservableObject {
             fail(current.captureError ?? DictationError("Microphone unavailable."))
             return
         }
-        guard current.run == nil else { return }
+        let live = current.livePolicy.usesLive(handsFree: handsFree)
+        if let run = current.run {
+            if live { run.enableLive() }
+            return
+        }
         let id = current.id
-        let run = StreamRun(trace: current.trace) { [weak self] update in
+        let run = TranscriptionRun(trace: current.trace) { [weak self] update in
             guard let self, self.attempt?.id == id else { return }
             switch update {
             case .preview(let text): preview(text)
@@ -169,7 +176,10 @@ final class DictationController: ObservableObject {
         current.run = run
         let provider = current.provider
         let options = current.options
-        run.start(audio: audio) { try await provider.start(options: options) }
+        let input: TranscriptionRun.Input = live ? .live : .recorded(sampleRate: provider.sampleRate) { file in
+            try await provider.transcribe(file: file, options: options)
+        }
+        run.start(audio: audio, input: input) { try await provider.start(options: options) }
     }
 
     private func finish() {

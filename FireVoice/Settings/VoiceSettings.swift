@@ -14,6 +14,22 @@ enum ActivationBinding: Codable, Equatable, Hashable {
     }
 }
 
+enum LivePolicy: String, CaseIterable {
+    case never, handsFree, always
+
+    func usesLive(handsFree: Bool) -> Bool {
+        self == .always || (self == .handsFree && handsFree)
+    }
+
+    var title: String {
+        switch self {
+        case .never: "Never"
+        case .handsFree: "Hands-free only"
+        case .always: "Always"
+        }
+    }
+}
+
 @MainActor
 final class VoiceSettings: ObservableObject {
     @Published var recordingBinding = false
@@ -21,6 +37,9 @@ final class VoiceSettings: ObservableObject {
     @Published private(set) var terms: [String]
     @Published var binding: ActivationBinding {
         didSet { defaults.set(try? JSONEncoder().encode(binding), forKey: "activationKey") }
+    }
+    @Published var livePolicy: LivePolicy {
+        didSet { defaults.set(livePolicy.rawValue, forKey: "livePolicy") }
     }
     @Published var providerID: String {
         didSet { defaults.set(providerID, forKey: "providerID") }
@@ -33,6 +52,7 @@ final class VoiceSettings: ObservableObject {
             defaults.data(forKey: "activationKey").flatMap {
                 try? JSONDecoder().decode(ActivationBinding.self, from: $0)
             } ?? .leftOption
+        livePolicy = defaults.string(forKey: "livePolicy").flatMap(LivePolicy.init(rawValue:)) ?? .always
         providerID = defaults.string(forKey: "providerID") ?? "soniox"
     }
 

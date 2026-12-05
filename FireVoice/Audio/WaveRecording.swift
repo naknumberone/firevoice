@@ -1,0 +1,74 @@
+import Foundation
+
+/// Mono signed 16-bit PCM, the format delivered by MicrophoneInput.
+actor WaveRecording {
+    nonisolated let url: URL
+    private let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    var updates: AsyncStream<Void> { changes }
+    private var reader: FileHandle?
+    private let file: FileHandle
+    private let sampleRate: UInt32
+    private var byteCount: UInt32 = 0
+
+    init(sampleRate: Double) throws {
+        self.sampleRate = UInt32(sampleRate)
+        url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("wav")
+        let manager = FileManager.default
+        guard manager.createFile(
+            atPath: url.path, contents: Data(count: 44), attributes: [.posixPermissions: 0o600])
+        else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            file = try FileHandle(forUpdating: url)
+            try file.seek(toOffset: 44)
+        } catch {
+            try? manager.removeItem(at: url)
+            throw error
+        }
+    }
+
+    deinit {
+        try? file.close()
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    func append(_ pcm: Data) throws {
+        guard pcm.count.isMultiple(of: 2), pcm.count <= Int(UInt32.max - 36 - byteCount) else {
+            throw DictationError("The recording exceeds the WAV format limit or contains incomplete audio.")
+        }
+        try file.write(contentsOf: pcm)
+        byteCount += UInt32(pcm.count)
+        signal.yield(())
+    }
+
+    func finish() throws -> Bool {
+        var header = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.littleEndian) { header.append(contentsOf: $0) }
+        }
+        append(byteCount + 36)
+        header.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16))
+        append(UInt16(1))
+        append(UInt16(1))
+        append(sampleRate)
+        append(sampleRate * 2)
+        append(UInt16(2))
+        append(UInt16(16))
+        header.append(contentsOf: "data".utf8)
+        append(byteCount)
+        try file.seek(toOffset: 0)
+        try file.write(contentsOf: header)
+        signal.finish()
+        return byteCount > 0
+    }
+
+    func readPCM() throws -> Data? {
+        if reader == nil {
+            let handle = try FileHandle(forReadingFrom: url)
+            try handle.seek(toOffset: 44)
+            reader = handle
+        }
+        return try reader?.read(upToCount: 32 * 1024)
+    }
+}
