@@ -89,7 +89,7 @@ struct SettingsView: View {
                         )
                         .id(settings.providerID).padding(14)
                     }
-                    AccessSettings(controller: controller)
+                    AccessSettings()
                 }.padding(1)
             }
         }.padding(26)

@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import Combine
 
 @MainActor
-final class DictationController: ObservableObject {
+final class DictationController {
     @MainActor private final class Attempt {
         let id = UUID()
         let provider: any TranscriptionProvider
@@ -54,7 +54,7 @@ final class DictationController: ObservableObject {
     private var pendingProvider: String?
     private var keyOperations = 0
     private var preparation: Task<Void, Never>?
-    @Published private(set) var inputAvailable = false
+    private(set) var inputAvailable = false
 
     init(
         settings: VoiceSettings = VoiceSettings(),

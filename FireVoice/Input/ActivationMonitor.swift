@@ -5,16 +5,11 @@ import IOKit.hidsystem
 @MainActor
 final class ActivationMonitor {
     enum Mode {
-        case unavailable, listenOnly, active
+        case unavailable, active
 
-        func connect(
-            accessibility: Bool, inputMonitoring: Bool, attach: (CGEventTapOptions) -> Bool
-        ) -> Self {
-            guard accessibility || inputMonitoring else { return .unavailable }
-            if self == .active { return self }
-            if self == .unavailable || accessibility, attach(.defaultTap) { return .active }
-            if self == .listenOnly || attach(.listenOnly) { return .listenOnly }
-            return .unavailable
+        func connect(accessibility: Bool, attach: () -> Bool) -> Self {
+            guard accessibility else { return .unavailable }
+            return self == .active || attach() ? .active : .unavailable
         }
     }
 
@@ -23,7 +18,6 @@ final class ActivationMonitor {
     ]).rawValue
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    private var activeTap = false
     private var gesture = ActivationGesture()
     private var timer: Task<Void, Never>?
     private var generation = 0
@@ -53,20 +47,18 @@ final class ActivationMonitor {
         guard let tap, CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap) else {
             return .unavailable
         }
-        return activeTap ? .active : .listenOnly
+        return .active
     }
 
     func install() -> Mode {
         let previous = mode
-        let next = previous.connect(
-            accessibility: AXIsProcessTrusted(), inputMonitoring: CGPreflightListenEventAccess(),
-            attach: attach)
+        let next = previous.connect(accessibility: AXIsProcessTrusted(), attach: attach)
         if next == .unavailable, tap != nil { stop() }
         if previous != next { trace.record("shortcut.mode=\(next)") }
         return next
     }
 
-    private func attach(_ options: CGEventTapOptions) -> Bool {
+    private func attach() -> Bool {
         let mask: CGEventMask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(0) {
             $0 | (1 << $1.rawValue)
         }
@@ -74,13 +66,13 @@ final class ActivationMonitor {
             guard let context else { return Unmanaged.passUnretained(event) }
             let consumed = MainActor.assumeIsolated {
                 let owner = Unmanaged<ActivationMonitor>.fromOpaque(context).takeUnretainedValue()
-                return owner.consume(type, event, canSuppress: owner.activeTap)
+                return owner.consume(type, event)
             }
             return consumed ? nil : Unmanaged.passUnretained(event)
         }
         guard
             let port = CGEvent.tapCreate(
-                tap: .cgSessionEventTap, place: .headInsertEventTap, options: options,
+                tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                 eventsOfInterest: mask, callback: callback,
                 userInfo: Unmanaged.passUnretained(self).toOpaque())
         else { return false }
@@ -98,7 +90,6 @@ final class ActivationMonitor {
         if tap != nil { stop() }
         tap = port
         source = newSource
-        activeTap = options == .defaultTap
         return true
     }
 
@@ -123,7 +114,7 @@ final class ActivationMonitor {
         hiddenKeys.removeAll()
     }
 
-    func consume(_ type: CGEventType, _ event: CGEvent, canSuppress: Bool) -> Bool {
+    func consume(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             trace.record(
                 type == .tapDisabledByTimeout ? "shortcut.timeout" : "shortcut.disabledByUser")
@@ -144,14 +135,14 @@ final class ActivationMonitor {
             generation &+= 1
             timer?.cancel()
             gesture = ActivationGesture()
-            if canSuppress { hiddenKeys.insert(code) }
+            hiddenKeys.insert(code)
             enqueue([.dismiss])
-            return canSuppress
+            return true
         }
-        if let consumed = activation(type, event, code, canSuppress: canSuppress) {
+        if let consumed = activation(type, event, code) {
             return consumed
         }
-        if type == .keyDown, down, code == kVK_Space, canSuppress,
+        if type == .keyDown, down, code == kVK_Space,
             process(.space, at: Double(event.timestamp) / 1e9).contains(.handsFree)
         {
             hiddenKeys.insert(code)
@@ -196,7 +187,7 @@ final class ActivationMonitor {
     }
 
     private func activation(
-        _ type: CGEventType, _ event: CGEvent, _ code: UInt16, canSuppress: Bool
+        _ type: CGEventType, _ event: CGEvent, _ code: UInt16
     ) -> Bool? {
         switch settings.binding {
         case .leftOption, .rightOption:
@@ -228,14 +219,14 @@ final class ActivationMonitor {
             if type == .keyUp, down {
                 down = false
                 process(.release, at: Double(event.timestamp) / 1e9)
-                return canSuppress
+                return true
             }
             if type == .keyDown, down || event.flags.rawValue & Self.modifierMask == modifiers {
                 if !down, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                     down = true
                     process(.down, at: Double(event.timestamp) / 1e9)
                 }
-                return canSuppress
+                return true
             }
         }
         return nil
