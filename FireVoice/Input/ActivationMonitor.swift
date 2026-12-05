@@ -80,10 +80,6 @@ final class ActivationMonitor {
         guard !settings.recordingBinding else { return false }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyUp, hiddenKeys.remove(code) != nil {
-            if case .shortcut(let key, _, _) = settings.binding, key == code {
-                down = false
-                process(.release, at: Double(event.timestamp) / 1e9)
-            }
             return true
         }
         if hiddenKeys.contains(code) { return true }
@@ -111,7 +107,11 @@ final class ActivationMonitor {
             let key = UInt16(left ? kVK_Option : kVK_RightOption)
             if type == .flagsChanged, code == key {
                 let flag = UInt64(left ? NX_DEVICELALTKEYMASK : NX_DEVICERALTKEYMASK)
-                let pressed = event.flags.rawValue & flag != 0
+                let sideFlags = UInt64(NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK)
+                let pressed =
+                    event.flags.rawValue & sideFlags != 0
+                    ? event.flags.rawValue & flag != 0
+                    : event.flags.contains(.maskAlternate) && !down
                 guard down != pressed else { return false }
                 down = pressed
                 if !pressed
@@ -123,13 +123,19 @@ final class ActivationMonitor {
             }
         case .shortcut(let key, let modifiers, _):
             if type == .flagsChanged { return false }
-            if type == .keyDown, code == key, canSuppress,
+            guard code == key else { return nil }
+            if type == .keyUp, down {
+                down = false
+                process(.release, at: Double(event.timestamp) / 1e9)
+                return canSuppress
+            }
+            if type == .keyDown, down { return canSuppress }
+            if type == .keyDown,
                 event.flags.rawValue & Self.modifierMask == modifiers
             {
                 down = true
-                hiddenKeys.insert(code)
                 process(.down, at: Double(event.timestamp) / 1e9)
-                return true
+                return canSuppress
             }
         }
         return nil

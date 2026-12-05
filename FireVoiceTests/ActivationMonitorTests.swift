@@ -7,6 +7,40 @@ import Testing
 
 @MainActor
 struct ActivationMonitorTests {
+    @Test func leftOptionWithOnlyGenericFlagsSupportsHoldAndDoubleTap() async throws {
+        let input = try Fixture()
+        let option = CGEventFlags.maskAlternate.rawValue
+        try input.flag(kVK_RightOption, option, at: 0)
+        try input.flag(kVK_RightOption, 0, at: 0.1)
+        try input.flag(kVK_Option, option, at: 1)
+        try input.flag(kVK_Option, 0, at: 1.6)
+        try input.flag(kVK_Option, option, at: 2)
+        try input.flag(kVK_Option, 0, at: 2.05)
+        try input.flag(kVK_Option, option, at: 2.15)
+        try input.flag(kVK_Option, 0, at: 2.2)
+        await input.drain()
+        #expect(input.actions == [.arm, .hold, .finish, .arm, .handsFree])
+    }
+
+    @Test(arguments: [false, true])
+    func recordedShortcutRespondsToPressAndRelease(canSuppress: Bool) async throws {
+        let input = try Fixture()
+        let modifiers = CGEventFlags([.maskShift, .maskControl])
+        input.settings.binding = .shortcut(
+            code: UInt16(kVK_ANSI_D), modifiers: modifiers.rawValue, label: "⌃⇧D")
+        #expect(
+            try input.key(kVK_ANSI_D, .keyDown, modifiers, at: 0, canSuppress: canSuppress)
+                == canSuppress)
+        #expect(
+            try input.key(kVK_ANSI_D, .keyDown, modifiers, at: 0.5, canSuppress: canSuppress)
+                == canSuppress)
+        #expect(
+            try input.key(kVK_ANSI_D, .keyUp, [], at: 0.65, canSuppress: canSuppress) == canSuppress
+        )
+        await input.drain()
+        #expect(input.actions == [.arm, .hold, .finish])
+    }
+
     @Test func delayedKeyEventsUsePhysicalHoldDuration() async throws {
         let input = try Fixture()
         let left = UInt64(NX_DEVICELALTKEYMASK)
@@ -89,10 +123,18 @@ private final class Fixture {
     }
 
     func space(_ type: CGEventType, at seconds: Double, canSuppress: Bool) throws -> Bool {
+        try key(kVK_Space, type, [], at: seconds, canSuppress: canSuppress)
+    }
+
+    func key(
+        _ key: Int, _ type: CGEventType, _ flags: CGEventFlags, at seconds: Double,
+        canSuppress: Bool
+    ) throws -> Bool {
         let event = try #require(
             CGEvent(
-                keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Space),
+                keyboardEventSource: nil, virtualKey: CGKeyCode(key),
                 keyDown: type == .keyDown))
+        event.flags = flags
         event.timestamp = UInt64((origin + seconds) * 1e9)
         return input.consume(type, event, canSuppress: canSuppress)
     }
