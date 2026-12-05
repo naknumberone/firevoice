@@ -7,27 +7,48 @@ final class DictationController {
         let id = UUID()
         let provider: any TranscriptionProvider
         let options: TranscriptionOptions
-        let microphone = MicrophoneCapture()
+        let microphone: any MicrophoneInput
         var audio: AsyncThrowingStream<Data, Error>?
         var captureError: Error?
         var run: StreamRun?
-        let insertion = AccessibilityDestination().flatMap { TextInsertion(destination: $0) }
+        var insertion: TextInsertion?
         var handsFree = false
         var stopping = false
-        init(provider: any TranscriptionProvider, terms: [String]) {
+        init(provider: any TranscriptionProvider, terms: [String], input: any MicrophoneInput) {
+            self.microphone = input
             self.provider = provider
             options = TranscriptionOptions(languages: ["ru", "en"], terms: terms)
         }
     }
 
-    let settings = VoiceSettings()
-    let providers: [any TranscriptionProvider] = [SonioxProvider()]
-    let panel = DictationPanel()
+    let settings: VoiceSettings
+    let providers: [any TranscriptionProvider]
+    let panel: any DictationPresenting
+    private let makeMicrophone: () -> any MicrophoneInput
+    private let captureInsertion: () -> TextInsertion?
+    private var candidate: Attempt?
     private var attempt: Attempt?
     private(set) var recoverableText = ""
     lazy var keyboard = ActivationMonitor(settings: settings) { [weak self] in self?.handle($0) }
 
     private var configurationChanges: AnyCancellable?
+
+    init(
+        settings: VoiceSettings = VoiceSettings(),
+        providers: [any TranscriptionProvider] = [SonioxProvider()],
+        panel: any DictationPresenting = DictationPanel(),
+        microphone: @escaping () -> any MicrophoneInput = { MicrophoneCapture() },
+        insertion: @escaping () -> TextInsertion? = {
+            guard let field = AccessibilityDestination() else { return nil }
+            return TextInsertion(destination: field)
+        }
+    ) {
+        self.settings = settings
+        self.providers = providers
+        self.panel = panel
+        makeMicrophone = microphone
+        captureInsertion = insertion
+    }
 
     func refreshKeyboard() {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
@@ -46,17 +67,24 @@ final class DictationController {
         case .hold: activate(handsFree: false)
         case .handsFree: activate(handsFree: true)
         case .finish: finish()
-        case .cancel: cancel()
+        case .cancel:
+            if let candidate {
+                candidate.microphone.stop()
+                self.candidate = nil
+            } else if attempt?.stopping != true {
+                cancelActive()
+            }
         }
     }
 
     private func arm() {
-        cancel()
+        candidate?.microphone.stop()
         guard let provider = providers.first(where: { $0.id == settings.providerID }) else {
             return
         }
-        let current = Attempt(provider: provider, terms: settings.terms)
-        attempt = current
+        let current = Attempt(
+            provider: provider, terms: settings.terms, input: makeMicrophone())
+        candidate = current
         let id = current.id
         do {
             let meter: @Sendable (Double) -> Void = { [weak self] value in
@@ -67,10 +95,16 @@ final class DictationController {
             }
             current.audio = try current.microphone.start(
                 sampleRate: provider.sampleRate, level: meter)
+            current.insertion = captureInsertion()
         } catch { current.captureError = error }
     }
 
     private func activate(handsFree: Bool) {
+        if let candidate {
+            cancelActive()
+            attempt = candidate
+            self.candidate = nil
+        }
         guard let current = attempt else { return }
         current.handsFree = handsFree
         let display = panel.display
@@ -126,14 +160,21 @@ final class DictationController {
         attempt = nil
         current?.microphone.stop()
         current?.run?.cancel()
-        keyboard.reset()
+        if candidate == nil { keyboard.reset() }
         panel.display.status = error.localizedDescription
         panel.display.finished = true
         if !panel.display.text.isEmpty { recoverableText = panel.display.text }
         panel.show()
     }
 
-    func cancel() {
+    func shutdown() {
+        candidate?.microphone.stop()
+        candidate = nil
+        cancelActive()
+        keyboard.stop()
+    }
+
+    private func cancelActive() {
         guard let current = attempt else { return }
         attempt = nil
         if current.run != nil, !panel.display.text.isEmpty { recoverableText = panel.display.text }

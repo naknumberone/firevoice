@@ -1,0 +1,103 @@
+import AppKit
+import Carbon.HIToolbox
+import IOKit.hidsystem
+import Testing
+
+@testable import FireVoice
+
+@MainActor
+struct ActivationMonitorTests {
+    @Test func delayedKeyEventsUsePhysicalHoldDuration() async throws {
+        let input = try Fixture()
+        let left = UInt64(NX_DEVICELALTKEYMASK)
+        try input.flag(kVK_Option, left, at: 0)
+        try input.flag(kVK_Option, 0, at: 0.6)
+        await input.drain()
+        #expect(input.actions == [.arm, .hold, .finish])
+    }
+
+    @Test func onlyConfiguredSideActivatesAndSharedFlagCannotHideRelease() async throws {
+        let input = try Fixture()
+        let right = UInt64(NX_DEVICERALTKEYMASK)
+        let both = right | UInt64(NX_DEVICELALTKEYMASK)
+        try input.flag(kVK_RightOption, right, at: 0)
+        try input.flag(kVK_Option, both, at: 0.1)
+        try input.flag(kVK_Option, right, at: 0.7)
+        try input.flag(kVK_RightOption, 0, at: 0.8)
+        await input.drain()
+        #expect(input.actions == [.arm, .hold, .finish])
+    }
+
+    @Test(arguments: [true, false])
+    func spaceIsConsumedOnlyDuringAnActiveHold(canSuppress: Bool) async throws {
+        let input = try Fixture()
+        let left = UInt64(NX_DEVICELALTKEYMASK)
+        try input.flag(kVK_Option, left, at: 0)
+        #expect(try !input.space(.keyDown, at: 0.05, canSuppress: canSuppress))
+        try input.flag(kVK_Option, 0, at: 0.1)
+        try input.flag(kVK_Option, left, at: 1)
+        #expect(try input.space(.keyDown, at: 1.5, canSuppress: canSuppress) == canSuppress)
+        #expect(try input.space(.keyDown, at: 1.6, canSuppress: canSuppress) == canSuppress)
+        #expect(try input.space(.keyUp, at: 1.7, canSuppress: canSuppress) == canSuppress)
+        await input.drain()
+        #expect(input.actions.contains(.handsFree) == canSuppress)
+    }
+
+    @Test func alternateSidesDoNotFormDoubleTap() async throws {
+        let input = try Fixture()
+        try input.flag(kVK_Option, UInt64(NX_DEVICELALTKEYMASK), at: 0)
+        try input.flag(kVK_Option, 0, at: 0.04)
+        try input.flag(kVK_RightOption, UInt64(NX_DEVICERALTKEYMASK), at: 0.08)
+        try input.flag(kVK_RightOption, 0, at: 0.12)
+        await input.drain()
+        #expect(input.actions == [.arm, .cancel])
+    }
+
+    @Test func rightOptionBindingIgnoresLeftAndAcceptsRight() async throws {
+        let input = try Fixture()
+        input.settings.binding = .rightOption
+        try input.flag(kVK_Option, UInt64(NX_DEVICELALTKEYMASK), at: 0)
+        try input.flag(kVK_Option, 0, at: 0.4)
+        try input.flag(kVK_RightOption, UInt64(NX_DEVICERALTKEYMASK), at: 1)
+        try input.flag(kVK_RightOption, 0, at: 1.4)
+        await input.drain()
+        #expect(input.actions == [.arm, .hold, .finish])
+    }
+}
+
+@MainActor
+private final class Fixture {
+    let settings: VoiceSettings
+    let origin = ProcessInfo.processInfo.systemUptime
+    var actions: [ActivationGesture.Action] = []
+    lazy var input = ActivationMonitor(settings: settings) { [weak self] in self?.actions.append($0)
+    }
+
+    init() throws {
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        settings = VoiceSettings(defaults: defaults)
+    }
+
+    func flag(_ key: Int, _ bits: UInt64, at seconds: Double) throws {
+        let event = try #require(
+            CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: bits != 0))
+        event.type = .flagsChanged
+        event.flags = CGEventFlags(
+            rawValue: bits | (bits == 0 ? 0 : CGEventFlags.maskAlternate.rawValue))
+        event.timestamp = UInt64((origin + seconds) * 1e9)
+        _ = input.consume(.flagsChanged, event, canSuppress: true)
+    }
+
+    func space(_ type: CGEventType, at seconds: Double, canSuppress: Bool) throws -> Bool {
+        let event = try #require(
+            CGEvent(
+                keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Space),
+                keyDown: type == .keyDown))
+        event.timestamp = UInt64((origin + seconds) * 1e9)
+        return input.consume(type, event, canSuppress: canSuppress)
+    }
+
+    func drain() async {
+        await withCheckedContinuation { wait in DispatchQueue.main.async { wait.resume() } }
+    }
+}

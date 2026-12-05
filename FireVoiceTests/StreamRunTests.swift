@@ -62,7 +62,7 @@ struct StreamRunTests {
 }
 
 @MainActor
-private final class MemorySession: TranscriptionSession {
+final class MemorySession: TranscriptionSession {
     let output = AsyncThrowingStream<TranscriptEvent, Error>.makeStream()
     var events: AsyncThrowingStream<TranscriptEvent, Error> { output.stream }
     var sent: [Data] = []

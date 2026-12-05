@@ -65,32 +65,7 @@ final class AccessibilityDestination: TextDestination {
         return set(kAXSelectedTextAttribute, edit.replacement as CFString) && read() == edit.after
     }
 
-    func paste(_ edit: FieldEdit, from original: FieldState) -> Bool {
-        guard edit.range == original.range, read() == original,
-            CGPreflightPostEventAccess(),
-            let keyDown = CGEvent(
-                keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-            let keyUp = CGEvent(
-                keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),
-            let lease = PasteboardLease(replacement: edit.replacement)
-        else { return false }
-        guard read() == original else {
-            lease.restore()
-            return false
-        }
-        keyDown.flags = .maskCommand
-        keyUp.flags = .maskCommand
-        keyDown.postToPid(pid)
-        keyUp.postToPid(pid)
-        Task {
-            for _ in 0..<12 {
-                try? await Task.sleep(for: .milliseconds(50))
-                if read() == edit.after || !lease.isCurrent { break }
-            }
-            lease.restore()
-        }
-        return true
-    }
+    var supportsRange: Bool { settable(kAXSelectedTextRangeAttribute) }
 
     private func set(_ key: String, _ value: CFTypeRef) -> Bool {
         AXUIElementSetAttributeValue(field, key as CFString, value) == .success
@@ -114,41 +89,5 @@ final class AccessibilityDestination: TextDestination {
         guard let value = attribute(parent, name), CFGetTypeID(value) == AXUIElementGetTypeID()
         else { return nil }
         return unsafeDowncast(value, to: AXUIElement.self)
-    }
-}
-
-@MainActor
-private struct PasteboardLease {
-    let count: Int
-    let items: [NSPasteboardItem]
-    var isCurrent: Bool { NSPasteboard.general.changeCount == count }
-
-    init?(replacement: String) {
-        let board = NSPasteboard.general
-        let initialCount = board.changeCount
-        var copies: [NSPasteboardItem] = []
-        for item in board.pasteboardItems ?? [] {
-            let copy = NSPasteboardItem()
-            for type in item.types {
-                guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
-                    return nil
-                }
-            }
-            copies.append(copy)
-        }
-        guard board.changeCount == initialCount else { return nil }
-        board.clearContents()
-        guard board.setString(replacement, forType: .string) else {
-            board.writeObjects(copies)
-            return nil
-        }
-        items = copies
-        count = board.changeCount
-    }
-
-    func restore() {
-        guard isCurrent else { return }
-        NSPasteboard.general.clearContents()
-        if !items.isEmpty { NSPasteboard.general.writeObjects(items) }
     }
 }

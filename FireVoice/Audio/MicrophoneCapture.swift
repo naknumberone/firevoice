@@ -1,7 +1,14 @@
 import AVFoundation
 
 @MainActor
-final class MicrophoneCapture {
+protocol MicrophoneInput: AnyObject {
+    func start(sampleRate: Double, level: @escaping @Sendable (Double) -> Void) throws
+        -> AsyncThrowingStream<Data, Error>
+    func stop()
+}
+
+@MainActor
+final class MicrophoneCapture: MicrophoneInput {
     private let engine = AVAudioEngine()
     private var output: AsyncThrowingStream<Data, Error>.Continuation?
     private var interruption: NSObjectProtocol?

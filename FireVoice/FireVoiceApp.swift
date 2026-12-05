@@ -38,5 +38,5 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) { controller.refreshKeyboard() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ notification: Notification) { controller.keyboard.stop() }
+    func applicationWillTerminate(_ notification: Notification) { controller.shutdown() }
 }

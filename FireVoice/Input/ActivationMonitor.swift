@@ -33,7 +33,7 @@ final class ActivationMonitor {
             guard let context else { return Unmanaged.passUnretained(event) }
             let consumed = MainActor.assumeIsolated {
                 let owner = Unmanaged<ActivationMonitor>.fromOpaque(context).takeUnretainedValue()
-                return owner.consume(type, event)
+                return owner.consume(type, event, canSuppress: owner.activeTap)
             }
             return consumed ? nil : Unmanaged.passUnretained(event)
         }
@@ -71,7 +71,7 @@ final class ActivationMonitor {
         onAction(.cancel)
     }
 
-    private func consume(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    func consume(_ type: CGEventType, _ event: CGEvent, canSuppress: Bool) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             reset()
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -82,23 +82,29 @@ final class ActivationMonitor {
         if type == .keyUp, hiddenKeys.remove(code) != nil {
             if case .shortcut(let key, _, _) = settings.binding, key == code {
                 down = false
-                process(.release)
+                process(.release, at: Double(event.timestamp) / 1e9)
             }
             return true
         }
         if hiddenKeys.contains(code) { return true }
-        if let consumed = activation(type, event, code) { return consumed }
-        if type == .keyDown, down, code == kVK_Space, activeTap,
-            process(.space).contains(.handsFree)
+        if let consumed = activation(type, event, code, canSuppress: canSuppress) {
+            return consumed
+        }
+        if type == .keyDown, down, code == kVK_Space, canSuppress,
+            process(.space, at: Double(event.timestamp) / 1e9).contains(.handsFree)
         {
             hiddenKeys.insert(code)
             return true
         }
-        if type == .keyDown || type == .flagsChanged { process(.chord) }
+        if type == .keyDown || type == .flagsChanged {
+            process(.chord, at: Double(event.timestamp) / 1e9)
+        }
         return false
     }
 
-    private func activation(_ type: CGEventType, _ event: CGEvent, _ code: UInt16) -> Bool? {
+    private func activation(
+        _ type: CGEventType, _ event: CGEvent, _ code: UInt16, canSuppress: Bool
+    ) -> Bool? {
         switch settings.binding {
         case .leftOption, .rightOption:
             let left = settings.binding == .leftOption
@@ -111,18 +117,18 @@ final class ActivationMonitor {
                 if !pressed
                     || event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskShift])
                 {
-                    process(pressed ? .down : .release)
+                    process(pressed ? .down : .release, at: Double(event.timestamp) / 1e9)
                 }
                 return false
             }
         case .shortcut(let key, let modifiers, _):
             if type == .flagsChanged { return false }
-            if type == .keyDown, code == key, activeTap,
+            if type == .keyDown, code == key, canSuppress,
                 event.flags.rawValue & Self.modifierMask == modifiers
             {
                 down = true
                 hiddenKeys.insert(code)
-                process(.down)
+                process(.down, at: Double(event.timestamp) / 1e9)
                 return true
             }
         }
@@ -130,8 +136,9 @@ final class ActivationMonitor {
     }
 
     @discardableResult
-    private func process(_ input: ActivationGesture.Event) -> [ActivationGesture.Action] {
-        let now = ProcessInfo.processInfo.systemUptime
+    private func process(
+        _ input: ActivationGesture.Event, at now: Double = ProcessInfo.processInfo.systemUptime
+    ) -> [ActivationGesture.Action] {
         let actions = gesture.handle(input, at: now)
         if !actions.isEmpty {
             let epoch = generation
@@ -143,7 +150,8 @@ final class ActivationMonitor {
         timer?.cancel()
         if let deadline = gesture.deadline {
             timer = Task {
-                try? await Task.sleep(for: .seconds(max(0, deadline - now)))
+                try? await Task.sleep(
+                    for: .seconds(max(0, deadline - ProcessInfo.processInfo.systemUptime)))
                 if !Task.isCancelled { process(.timer) }
             }
         }

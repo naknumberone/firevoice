@@ -9,7 +9,14 @@ final class DictationDisplay: ObservableObject {
 }
 
 @MainActor
-final class DictationPanel {
+protocol DictationPresenting: AnyObject {
+    var display: DictationDisplay { get }
+    func show()
+    func hide()
+}
+
+@MainActor
+final class DictationPanel: DictationPresenting {
     let display = DictationDisplay()
     private lazy var window: NSPanel = {
         let panel = NSPanel(

@@ -5,13 +5,13 @@ import Testing
 
 @MainActor
 struct TextInsertionTests {
-    @Test func ambiguousWriteNeverTriggersPaste() throws {
+    @Test func ambiguousWriteIsNeverRetried() throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
         field.writeResult = false
         #expect(!insertion.apply("draft", final: false))
         #expect(!insertion.apply("final", final: true))
-        #expect(field.pastes == 0)
+        #expect(field.writes == 1)
     }
 
     @Test func fallbackWaitsForFinalAndRechecksFocus() throws {
@@ -21,7 +21,26 @@ struct TextInsertionTests {
         #expect(!insertion.apply("draft", final: false))
         field.state = nil
         #expect(!insertion.apply("final", final: true))
-        #expect(field.pastes == 0)
+        #expect(field.writes == 0)
+    }
+
+    @Test func fieldWithoutWritableRangeGetsOnlyFinal() throws {
+        let field = FakeDestination()
+        field.supportsRange = false
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(!insertion.apply("draft", final: false))
+        #expect(field.state?.value == "")
+        #expect(insertion.apply("final", final: true))
+        #expect(field.state?.value == "final")
+    }
+
+    @Test func unavailableDirectWriteLeavesBusyEditorAndClipboardUntouched() throws {
+        let field = FakeDestination()
+        field.supportsWriting = false
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(!insertion.apply("final", final: true))
+        #expect(field.state?.value == "")
+        #expect(field.writes == 0)
     }
 
     @Test func finalReplacesEarlierDraftOnlyOnce() throws {
@@ -30,25 +49,45 @@ struct TextInsertionTests {
         #expect(insertion.apply("Fire", final: false))
         #expect(insertion.apply("Fire Voice", final: true))
         #expect(field.state?.value == "Fire Voice")
-        #expect(field.pastes == 0)
+        #expect(field.writes == 2)
+    }
+
+    @Test func unchangedFinalClosesTheInsertion() throws {
+        let field = FakeDestination()
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(insertion.apply("term", final: false))
+        #expect(insertion.apply("term", final: true))
+        #expect(!insertion.apply("late correction", final: true))
+        #expect(field.state?.value == "term")
+        #expect(field.writes == 1)
+    }
+
+    @Test func returningToFieldAfterObservedFocusLossDoesNotResumeWrites() throws {
+        let field = FakeDestination()
+        let insertion = try #require(TextInsertion(destination: field))
+        #expect(insertion.apply("draft", final: false))
+        let prior = field.state
+        field.state = nil
+        #expect(!insertion.apply("longer draft", final: false))
+        field.state = prior
+        #expect(!insertion.apply("final", final: true))
+        #expect(field.writes == 1)
     }
 }
 
 @MainActor
-private final class FakeDestination: TextDestination {
+final class FakeDestination: TextDestination {
     var state: FieldState? = FieldState(value: "", range: NSRange(location: 0, length: 0))
     var supportsWriting = true
+    var supportsRange = true
     var writeResult = true
-    var pastes = 0
+    var writes = 0
 
     func read() -> FieldState? { state }
     func write(_ edit: FieldEdit, from original: FieldState) -> Bool {
+        writes += 1
         guard writeResult else { return false }
         state = edit.after
         return true
-    }
-    func paste(_ edit: FieldEdit, from original: FieldState) -> Bool {
-        pastes += 1
-        return write(edit, from: original)
     }
 }
