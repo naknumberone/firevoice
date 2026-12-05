@@ -40,16 +40,9 @@ struct DictionaryView: View {
                     } else {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(settings.terms, id: \.self) { term in
-                                HStack(spacing: 12) {
-                                    Text(term).font(.body).textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Button("Edit") { edit(term) }
-                                    Button("Remove", role: .destructive) {
-                                        settings.removeTerm(term)
-                                    }
-                                }
-                                .buttonStyle(.borderless)
-                                .padding(.horizontal, 16).padding(.vertical, 12)
+                                TermRow(
+                                    term: term, edit: { edit(term) },
+                                    remove: { settings.removeTerm(term) })
                                 if term != settings.terms.last { Divider() }
                             }
                         }.fireSurface()
@@ -81,5 +74,32 @@ struct DictionaryView: View {
         original = term
         draft = term ?? ""
         editing = true
+    }
+}
+
+private struct TermRow: View {
+    let term: String
+    let edit: () -> Void
+    let remove: () -> Void
+    @State private var confirmingRemoval = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(term).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                Button("Edit", action: edit)
+                Button("Remove") { confirmingRemoval = true }
+                    .confirmationDialog(
+                        Text(term), isPresented: $confirmingRemoval, titleVisibility: .visible
+                    ) {
+                        Button("Remove", role: .destructive, action: remove)
+                        Button("Cancel", role: .cancel) {}
+                    }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
     }
 }
