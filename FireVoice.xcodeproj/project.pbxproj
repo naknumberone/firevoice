@@ -170,6 +170,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Fire Voice";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Fire Voice uses your microphone while you dictate.";
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.firevoice.FireVoice;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -182,6 +183,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Fire Voice";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Fire Voice uses your microphone while you dictate.";
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.firevoice.FireVoice;
 				PRODUCT_NAME = "$(TARGET_NAME)";
