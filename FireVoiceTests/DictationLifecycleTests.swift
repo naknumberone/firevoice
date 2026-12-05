@@ -6,6 +6,70 @@ import Testing
 @MainActor
 struct DictationLifecycleTests {
     @Test(arguments: [false, true])
+    func switchingProviderAffectsOnlyTheNextRecording(handsFree: Bool) async throws {
+        let settings = try isolatedSettings()
+        settings.providerID = "openai"
+        let field = FakeDestination()
+        field.state = FieldState(value: "Use old", range: NSRange(location: 4, length: 3))
+        let socket = FixtureSocket()
+        let openAI = OpenAIProvider(readKey: { _ in "test" }, socket: { _ in socket })
+        let soniox = MemorySession()
+        let openAIMicrophone = StubMicrophone {}
+        let sonioxMicrophone = StubMicrophone {}
+        var microphones = [openAIMicrophone, sonioxMicrophone]
+        let controller = DictationController(
+            settings: settings, providers: [openAI, StubProvider(session: soniox)],
+            panel: SilentPanel(), microphone: { microphones.removeFirst() },
+            insertion: { TextInsertion(destination: field) })
+
+        controller.handle(.arm)
+        #expect(openAIMicrophone.sampleRate == 24_000)
+        controller.handle(handsFree ? .handsFree : .hold)
+        openAIMicrophone.output.continuation.yield(Data([1, 2]))
+        settings.providerID = "soniox"
+        controller.handle(.finish)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while controller.recoverableText.isEmpty, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(field.state?.value == "Use SwiftUI")
+        #expect(field.writes == 1)
+
+        controller.handle(.arm)
+        #expect(sonioxMicrophone.sampleRate == 16_000)
+        controller.handle(.hold)
+        controller.handle(.finish)
+        await soniox.untilCancelled()
+        #expect(controller.recoverableText == "finished")
+    }
+
+    private func isolatedSettings() throws -> VoiceSettings {
+        VoiceSettings(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+    }
+
+    @Test func cancellingDictationLeavesTheSelectionIntact() async throws {
+        let session = MemorySession()
+        let field = FakeDestination()
+        let original = FieldState(value: "Use old", range: NSRange(location: 4, length: 3))
+        field.state = original
+        let panel = SilentPanel()
+        let controller = DictationController(
+            settings: try isolatedSettings(), providers: [StubProvider(session: session)],
+            panel: panel, microphone: { StubMicrophone {} },
+            insertion: { TextInsertion(destination: field) })
+        controller.handle(.arm)
+        controller.handle(.handsFree)
+        session.output.continuation.yield(.preview("new"))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while panel.display.text.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(panel.display.text == "new")
+        controller.handle(.cancel)
+        await session.untilCancelled()
+        #expect(field.state == original)
+        #expect(field.writes == 0)
+    }
+
+    @Test(arguments: [false, true])
     func selectionIsReplacedOnlyWithTheCompletedDictation(handsFree: Bool) async throws {
         let session = MemorySession()
         session.sendFinal = false
@@ -36,14 +100,14 @@ struct DictationLifecycleTests {
         #expect(field.writes == 1)
     }
 
-    @Test func wordNavigationPreservesPendingFinal() async {
+    @Test func wordNavigationPreservesPendingFinal() async throws {
         let session = MemorySession()
         session.sendFinal = false
         let field = FakeDestination()
         let panel = SilentPanel()
         var steps: [String] = []
         let controller = DictationController(
-            settings: VoiceSettings(), providers: [StubProvider(session: session)],
+            settings: try isolatedSettings(), providers: [StubProvider(session: session)],
             panel: panel,
             microphone: { StubMicrophone { steps.append("microphone") } },
             insertion: {
@@ -63,14 +127,14 @@ struct DictationLifecycleTests {
         #expect(field.writes == 1)
     }
 
-    @Test func confirmedNewDictationRejectsLateOldFinal() async {
+    @Test func confirmedNewDictationRejectsLateOldFinal() async throws {
         let first = MemorySession()
         first.sendFinal = false
         let next = MemorySession()
         let provider = StubProvider(sessions: [first, next])
         let field = FakeDestination()
         let controller = DictationController(
-            settings: VoiceSettings(), providers: [provider],
+            settings: try isolatedSettings(), providers: [provider],
             panel: SilentPanel(), microphone: { StubMicrophone {} },
             insertion: { TextInsertion(destination: field) })
         controller.handle(.arm)
@@ -103,12 +167,14 @@ private final class StubProvider: TranscriptionProvider {
 
 @MainActor
 private final class StubMicrophone: MicrophoneInput {
+    private(set) var sampleRate: Double?
     let output = AsyncThrowingStream<Data, Error>.makeStream()
     let started: () -> Void
     init(started: @escaping () -> Void) { self.started = started }
     func start(sampleRate: Double, level: @escaping @Sendable (Double) -> Void) throws
         -> AsyncThrowingStream<Data, Error>
     {
+        self.sampleRate = sampleRate
         started()
         return output.stream
     }

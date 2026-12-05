@@ -86,7 +86,7 @@ struct OpenAIProviderTests {
     }
 }
 
-private actor FixtureSocket: OpenAIWebSocket {
+actor FixtureSocket: OpenAIWebSocket {
     private let replies = AsyncThrowingStream<URLSessionWebSocketTask.Message, Error>.makeStream()
     private let acknowledgement: String?
     let configured = AsyncStream<Void>.makeStream()

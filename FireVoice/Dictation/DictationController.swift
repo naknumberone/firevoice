@@ -35,7 +35,7 @@ final class DictationController {
 
     init(
         settings: VoiceSettings = VoiceSettings(),
-        providers: [any TranscriptionProvider] = [SonioxProvider()],
+        providers: [any TranscriptionProvider] = [SonioxProvider(), OpenAIProvider()],
         panel: any DictationPresenting = DictationPanel(),
         microphone: @escaping () -> any MicrophoneInput = { MicrophoneCapture() },
         insertion: @escaping () -> TextInsertion? = {

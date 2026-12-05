@@ -4,8 +4,6 @@ struct SettingsView: View {
     @ObservedObject var settings: VoiceSettings
     let controller: DictationController
     @State private var page: Int? = 0
-    @State private var key = ""
-    @State private var message = ""
 
     var body: some View {
         NavigationSplitView {
@@ -28,36 +26,43 @@ struct SettingsView: View {
                                     Text(provider.name).tag(provider.id)
                                 }
                             }
-                            SecureField("API key", text: $key)
-                            HStack {
-                                Text(message).foregroundStyle(.secondary)
-                                Spacer()
-                                Button("Save Key") {
-                                    do {
-                                        try ProviderKey.save(key, for: settings.providerID)
-                                        message = "Saved"
-                                    } catch { message = error.localizedDescription }
-                                }
-                            }
+                            ProviderCredentials(providerID: settings.providerID)
+                                .id(settings.providerID)
                         }
                         AccessSettings { controller.refreshKeyboard() }
                     }.formStyle(.grouped)
                 }
                 .padding(24)
-                .task(id: settings.providerID) {
-                    do {
-                        key = try ProviderKey.read(for: settings.providerID)
-                        message = ""
-                    } catch {
-                        key = ""
-                        message = error.localizedDescription
-                    }
-                }
             } else {
                 DictionaryView(settings: settings)
             }
         }
         .frame(minWidth: 620, minHeight: 420)
         .tint(.orange)
+    }
+}
+
+private struct ProviderCredentials: View {
+    let providerID: String
+    @State private var key = ""
+    @State private var message = ""
+
+    var body: some View {
+        SecureField("API key", text: $key)
+            .onAppear {
+                do {
+                    key = try ProviderKey.read(for: providerID)
+                } catch { message = error.localizedDescription }
+            }
+        HStack {
+            Text(message).foregroundStyle(.secondary)
+            Spacer()
+            Button("Save Key") {
+                do {
+                    try ProviderKey.save(key, for: providerID)
+                    message = "Saved"
+                } catch { message = error.localizedDescription }
+            }
+        }
     }
 }

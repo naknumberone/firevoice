@@ -5,6 +5,21 @@ import Testing
 
 @MainActor
 struct SettingsTests {
+    @Test func pickerOffersBothProvidersAndRestoresSelection() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = VoiceSettings(defaults: defaults)
+        let controller = DictationController(settings: settings)
+        let options = controller.providers.map(\.id)
+        #expect(options.contains("openai"))
+        #expect(options.contains("soniox"))
+        for id in ["openai", "soniox"] {
+            settings.providerID = id
+            #expect(VoiceSettings(defaults: defaults).providerID == id)
+        }
+    }
+
     @Test func dictionaryPersistsExactSpellingAndRejectsDuplicates() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
