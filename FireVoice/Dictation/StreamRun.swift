@@ -8,6 +8,7 @@ final class StreamRun {
         case failure(Error)
     }
 
+    private let trace: DictationTrace
     private let timeout: Duration
     private let update: (Update) -> Void
     private var session: (any TranscriptionSession)?
@@ -17,7 +18,11 @@ final class StreamRun {
     private var closed = false
     private var finishing = false
 
-    init(timeout: Duration = .seconds(10), update: @escaping (Update) -> Void) {
+    init(
+        timeout: Duration = .seconds(10), trace: DictationTrace = .standard,
+        update: @escaping (Update) -> Void
+    ) {
+        self.trace = trace
         self.timeout = timeout
         self.update = update
     }
@@ -29,7 +34,9 @@ final class StreamRun {
         setDeadline("Connection timed out.")
         writer = Task {
             do {
+                trace.record("provider.connecting")
                 let connection = try await connect()
+                trace.record("provider.connected")
                 guard !closed else {
                     connection.cancel()
                     return
@@ -42,8 +49,13 @@ final class StreamRun {
                     try await connection.send(chunk)
                 }
                 try Task.checkCancellation()
+                trace.record("provider.endingAudio")
                 try await connection.endAudio()
-            } catch { fail(error) }
+                trace.record("provider.audioEnded")
+            } catch {
+                if !closed { trace.record("provider.writerFailed code=\((error as NSError).code)") }
+                fail(error)
+            }
         }
     }
 
@@ -55,6 +67,7 @@ final class StreamRun {
                     switch event {
                     case .preview(let text): update(.preview(text))
                     case .final(let text):
+                        trace.record("provider.final finishing=\(finishing) empty=\(text.isEmpty)")
                         guard finishing else { throw DictationError("The session ended early.") }
                         cancel()
                         update(.final(text))
@@ -62,7 +75,10 @@ final class StreamRun {
                     }
                 }
                 throw DictationError("Connection closed before the final transcript.")
-            } catch { fail(error) }
+            } catch {
+                if !closed { trace.record("provider.readerFailed code=\((error as NSError).code)") }
+                fail(error)
+            }
         }
     }
 
@@ -92,6 +108,7 @@ final class StreamRun {
         deadline?.cancel()
         deadline = Task {
             do { try await Task.sleep(for: timeout) } catch { return }
+            trace.record(finishing ? "provider.finalTimeout" : "provider.connectionTimeout")
             fail(DictationError(message))
         }
     }

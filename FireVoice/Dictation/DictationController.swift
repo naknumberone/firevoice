@@ -14,9 +14,15 @@ final class DictationController {
         var delivery: Task<Void, Never>?
         var insertion: TextInsertion?
         var preview = ""
+        let trace: DictationTrace
+        var receivedPreview = false
         var handsFree = false
         var stopping = false
-        init(provider: any TranscriptionProvider, terms: [String], input: any MicrophoneInput) {
+        init(
+            provider: any TranscriptionProvider, terms: [String], input: any MicrophoneInput,
+            trace: DictationTrace
+        ) {
+            self.trace = DictationTrace(log: trace.log, session: id)
             self.microphone = input
             self.provider = provider
             options = TranscriptionOptions(languages: ["ru", "en"], terms: terms)
@@ -27,12 +33,14 @@ final class DictationController {
     let providers: [any TranscriptionProvider]
     let panel: any DictationPresenting
     private let makeMicrophone: () -> any MicrophoneInput
-    private let captureInsertion: () -> TextInsertion?
+    let trace: DictationTrace
+    private let captureInsertion: (DictationTrace) -> TextInsertion?
     private var candidate: Attempt?
     private var attempt: Attempt?
     private(set) var recoverableText = ""
     lazy var keyboard = ActivationMonitor(
-        settings: settings, canDismiss: { [weak self] in self?.panel.isVisible == true },
+        settings: settings, trace: trace,
+        canDismiss: { [weak self] in self?.panel.isVisible == true },
         onAction: { [weak self] in self?.handle($0) })
 
     private var configurationChanges: AnyCancellable?
@@ -42,11 +50,13 @@ final class DictationController {
         providers: [any TranscriptionProvider] = [SonioxProvider(), OpenAIProvider()],
         panel: any DictationPresenting = DictationPanel(),
         microphone: @escaping () -> any MicrophoneInput = { MicrophoneCapture() },
-        insertion: @escaping () -> TextInsertion? = {
-            guard let field = AccessibilityDestination() else { return nil }
-            return TextInsertion(destination: field)
+        trace: DictationTrace = .standard,
+        insertion: @escaping (DictationTrace) -> TextInsertion? = { trace in
+            guard let field = AccessibilityDestination(trace: trace) else { return nil }
+            return TextInsertion(destination: field, trace: trace)
         }
     ) {
+        self.trace = trace
         self.settings = settings
         self.providers = providers
         self.panel = panel
@@ -67,6 +77,10 @@ final class DictationController {
     }
 
     func handle(_ action: ActivationGesture.Action) {
+        if action != .arm {
+            (candidate?.trace ?? attempt?.trace ?? trace).record(
+                "gesture." + String(describing: action))
+        }
         switch action {
         case .arm: arm()
         case .hold: activate(handsFree: false)
@@ -93,12 +107,18 @@ final class DictationController {
             return
         }
         let current = Attempt(
-            provider: provider, terms: settings.terms, input: makeMicrophone())
+            provider: provider, terms: settings.terms, input: makeMicrophone(), trace: trace)
+        current.trace.record("attempt.armed provider=" + provider.id)
         candidate = current
-        current.insertion = captureInsertion()
+        current.insertion = captureInsertion(current.trace)
+        current.trace.record(current.insertion == nil ? "target.unavailable" : "target.captured")
         do {
             current.audio = try current.microphone.start(sampleRate: provider.sampleRate)
-        } catch { current.captureError = error }
+            current.trace.record("audio.started")
+        } catch {
+            current.trace.record("audio.startFailed code=\((error as NSError).code)")
+            current.captureError = error
+        }
     }
 
     private func activate(handsFree: Bool) {
@@ -116,7 +136,7 @@ final class DictationController {
         }
         guard current.run == nil else { return }
         let id = current.id
-        let run = StreamRun { [weak self] update in
+        let run = StreamRun(trace: current.trace) { [weak self] update in
             guard let self, self.attempt?.id == id else { return }
             switch update {
             case .preview(let text): preview(text)
@@ -135,11 +155,16 @@ final class DictationController {
         current.stopping = true
         current.run?.expectFinal()
         current.microphone.stop()
+        current.trace.record("audio.stopped")
         showPreview(current)
     }
 
     private func preview(_ text: String) {
         guard let attempt else { return }
+        if !attempt.receivedPreview {
+            attempt.receivedPreview = true
+            attempt.trace.record("provider.firstPreview")
+        }
         attempt.preview = text
         showPreview(attempt)
         if attempt.handsFree { attempt.insertion?.preview(text) }
@@ -155,16 +180,25 @@ final class DictationController {
         guard let current = attempt else { return }
         current.delivery = Task { [weak self, weak current] in
             guard let self, let current, attempt === current else { return }
+            if current.insertion == nil { current.trace.record("delivery.noTarget") }
             let inserted = await current.insertion?.finish(text) == true
             guard attempt === current else { return }
             attempt = nil
             recoverableText = text
-            if text.isEmpty || inserted { panel.hide() } else { panel.show(text) }
+            current.trace.record(inserted ? "delivery.inserted" : "delivery.notInserted")
+            if text.isEmpty || inserted {
+                panel.hide()
+                current.trace.record("panel.hidden")
+            } else {
+                panel.show(text)
+                current.trace.record("panel.retained")
+            }
         }
     }
 
     private func fail(_ error: Error) {
         let current = attempt
+        current?.trace.record("attempt.failed code=\((error as NSError).code)")
         attempt = nil
         current?.microphone.stop()
         current?.run?.cancel()
@@ -187,6 +221,7 @@ final class DictationController {
     private func cancelActive() {
         guard let current = attempt else { return }
         attempt = nil
+        current.trace.record("attempt.cancelled")
         if !current.preview.isEmpty { recoverableText = current.preview }
         current.microphone.stop()
         current.run?.cancel()

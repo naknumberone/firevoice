@@ -30,13 +30,16 @@ final class ActivationMonitor {
     private var down = false
     private var hiddenKeys: Set<UInt16> = []
     private let settings: VoiceSettings
+    private let trace: DictationTrace
     private let canDismiss: () -> Bool
     private let onAction: (ActivationGesture.Action) -> Void
 
     init(
-        settings: VoiceSettings, canDismiss: @escaping () -> Bool,
+        settings: VoiceSettings, trace: DictationTrace = .standard,
+        canDismiss: @escaping () -> Bool,
         onAction: @escaping (ActivationGesture.Action) -> Void
     ) {
+        self.trace = trace
         self.settings = settings
         self.canDismiss = canDismiss
         self.onAction = onAction
@@ -50,10 +53,12 @@ final class ActivationMonitor {
     }
 
     func install() -> Mode {
-        let next = mode.connect(
+        let previous = mode
+        let next = previous.connect(
             accessibility: AXIsProcessTrusted(), inputMonitoring: CGPreflightListenEventAccess(),
             attach: attach)
         if next == .unavailable, tap != nil { stop() }
+        if previous != next { trace.record("shortcut.mode=\(next)") }
         return next
     }
 
@@ -112,6 +117,7 @@ final class ActivationMonitor {
 
     func consume(_ type: CGEventType, _ event: CGEvent, canSuppress: Bool) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            trace.record("shortcut.tapDisabled")
             reset()
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
@@ -172,6 +178,10 @@ final class ActivationMonitor {
                     event.flags.rawValue & sideFlags != 0
                     ? event.flags.rawValue & flag != 0
                     : event.flags.contains(.maskAlternate) && !down
+                trace.record(
+                    "shortcut.flags previousDown=\(down) sideDown=\(event.flags.rawValue & flag != 0)"
+                        + " alt=\(event.flags.contains(.maskAlternate))"
+                )
                 guard down != pressed else { return false }
                 down = pressed
                 if !pressed
@@ -205,6 +215,9 @@ final class ActivationMonitor {
     private func process(
         _ input: ActivationGesture.Event, at now: Double = ProcessInfo.processInfo.systemUptime
     ) -> [ActivationGesture.Action] {
+        if input == .down || input == .release {
+            trace.record(input == .down ? "shortcut.down" : "shortcut.release")
+        }
         let actions = gesture.handle(input, at: now)
         if !actions.isEmpty {
             let epoch = generation

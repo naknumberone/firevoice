@@ -44,9 +44,12 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             return
         }
+        controller.trace.record("app.launch")
         observeProviderSelection(controller.settings, keys: .shared)
         AccessibilityDestination.prepare(NSWorkspace.shared.frontmostApplication)
-        controller.refreshKeyboard()
+        let mode = controller.refreshKeyboard()
+        controller.trace.record(
+            "app.started accessibility=\(AXIsProcessTrusted()) shortcut=\(mode)")
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(frontmostAppChanged),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -62,5 +65,7 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         controller.shutdown()
+        controller.trace.record("app.quit")
+        controller.trace.log?.flush()
     }
 }

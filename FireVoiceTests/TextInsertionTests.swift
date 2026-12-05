@@ -16,6 +16,24 @@ struct TextInsertionTests {
         #expect(field.writes == 0)
     }
 
+    @Test func changedSelectionHasADistinctFailureInTheLog() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("dictation.log")
+        let log = DictationLog(url: url)
+        let field = FakeDestination()
+        let insertion = try #require(
+            TextInsertion(destination: field, trace: DictationTrace(log: log)))
+        field.state = FieldState(value: "manual edit", range: NSRange(location: 1, length: 0))
+        #expect(!(await insertion.finish("sensitive transcript")))
+        log.flush()
+        let lines = try String(contentsOf: url, encoding: .utf8)
+        #expect(lines.contains("delivery.editorChanged"))
+        #expect(!lines.contains("manual edit"))
+        #expect(!lines.contains("sensitive transcript"))
+    }
+
     @Test func changedSelectionSurvivesPendingFinal() async throws {
         let field = FakeDestination()
         field.state = FieldState(value: "one two", range: NSRange(location: 0, length: 3))
