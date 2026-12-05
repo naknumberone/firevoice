@@ -39,6 +39,47 @@ struct StreamRunTests {
         #expect(updates == 0)
     }
 
+    @Test func connectedIdleStreamKeepsWaitingForAudio() async throws {
+        let session = MemorySession()
+        let audio = AsyncThrowingStream<Data, Error>.makeStream()
+        var final = ""
+        let run = StreamRun(timeout: .milliseconds(50)) {
+            if case .final(let value) = $0 { final = value }
+        }
+        run.start(audio: audio.stream) { session }
+        audio.continuation.yield(Data([1, 2]))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while session.sent.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(160))
+        #expect(!session.cancelled)
+        run.expectFinal()
+        audio.continuation.finish()
+        await run.wait()
+        #expect(final == "finished")
+    }
+
+    @Test func blockedSendFailsWithoutWaitingForKeyRelease() async {
+        let session = MemorySession()
+        session.stallSend = true
+        let audio = AsyncThrowingStream<Data, Error>.makeStream()
+        var errors = 0
+        let run = StreamRun(timeout: .milliseconds(50)) {
+            if case .failure = $0 { errors += 1 }
+        }
+        run.start(audio: audio.stream) { session }
+        audio.continuation.yield(Data([1, 2]))
+        let deadline = ContinuousClock.now + .seconds(1)
+        while errors == 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(errors == 1)
+        #expect(session.cancelled)
+        #expect(session.finishCount == 0)
+        run.cancel()
+        audio.continuation.finish()
+        await run.wait()
+    }
+
     @Test func missingFinalTimesOutAndRejectsLateTranscript() async {
         let session = MemorySession()
         session.sendFinal = false
@@ -70,7 +111,12 @@ final class MemorySession: TranscriptionSession {
     var sendFinal = true
     var cancelled = false
 
-    func send(_ pcm: Data) async throws { sent.append(pcm) }
+    var stallSend = false
+
+    func send(_ pcm: Data) async throws {
+        if stallSend { try await Task.sleep(for: .seconds(60)) }
+        sent.append(pcm)
+    }
     func endAudio() async throws {
         finishCount += 1
         guard sendFinal else { return }

@@ -15,6 +15,7 @@ final class StreamRun {
     private var writer: Task<Void, Never>?
     private var reader: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
+    private var sendDeadline: ContinuousClock.Instant?
     private var closed = false
     private var finishing = false
 
@@ -42,11 +43,13 @@ final class StreamRun {
                     return
                 }
                 session = connection
-                if !finishing { deadline?.cancel() }
+                if !finishing { monitorSends() }
                 receive(from: connection)
                 for try await chunk in audio {
                     try Task.checkCancellation()
+                    sendDeadline = .now + timeout
                     try await connection.send(chunk)
+                    sendDeadline = nil
                 }
                 try Task.checkCancellation()
                 trace.record("provider.endingAudio")
@@ -55,6 +58,22 @@ final class StreamRun {
             } catch {
                 if !closed { trace.record("provider.writerFailed code=\((error as NSError).code)") }
                 fail(error)
+            }
+        }
+    }
+
+    private func monitorSends() {
+        deadline?.cancel()
+        deadline = Task {
+            let clock = ContinuousClock()
+            while !Task.isCancelled {
+                let wake = sendDeadline ?? clock.now + timeout
+                do { try await clock.sleep(until: wake) } catch { return }
+                if let sendDeadline, clock.now >= sendDeadline {
+                    trace.record("provider.sendTimeout")
+                    fail(URLError(.timedOut))
+                    return
+                }
             }
         }
     }
