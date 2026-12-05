@@ -4,6 +4,9 @@ import IOKit.hidsystem
 
 @MainActor
 final class ActivationMonitor {
+    private static let modifierMask = CGEventFlags([
+        .maskCommand, .maskShift, .maskAlternate, .maskControl
+    ]).rawValue
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var activeTap = false
@@ -112,7 +115,7 @@ final class ActivationMonitor {
         case .shortcut(let key, let modifiers, _):
             if type == .flagsChanged { return false }
             if type == .keyDown, code == key, activeTap,
-                event.flags.rawValue & ShortcutRecorder.modifierMask == modifiers
+                event.flags.rawValue & Self.modifierMask == modifiers
             {
                 down = true
                 hiddenKeys.insert(code)

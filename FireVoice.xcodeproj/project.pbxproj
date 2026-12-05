@@ -5,6 +5,35 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		D10000000000000000000001 = {isa = PBXBuildFile; productRef = D10000000000000000000002; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D10000000000000000000003 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (D10000000000000000000001 /* KeyboardShortcuts */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		D10000000000000000000004 = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sindresorhus/KeyboardShortcuts";
+			requirement = { kind = upToNextMajorVersion; minimumVersion = 3.1.0; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D10000000000000000000002 = {
+			isa = XCSwiftPackageProductDependency;
+			package = D10000000000000000000004;
+			productName = KeyboardShortcuts;
+		};
+/* End XCSwiftPackageProductDependency section */
+
 /* Begin PBXFileReference section */
 		B10000000000000000000001 /* FireVoiceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = FireVoiceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F10000000000000000000006 /* FireVoice.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = FireVoice.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -52,7 +81,8 @@
 		F10000000000000000000004 /* FireVoice */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = F10000000000000000000009;
-			buildPhases = (F10000000000000000000007 /* Sources */);
+			buildPhases = (F10000000000000000000007 /* Sources */, D10000000000000000000003 /* Frameworks */);
+			packageProductDependencies = (D10000000000000000000002 /* KeyboardShortcuts */);
 			buildRules = ();
 			dependencies = ();
 			fileSystemSynchronizedGroups = (F10000000000000000000005 /* FireVoice */);
@@ -72,6 +102,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (en, Base);
 			mainGroup = F10000000000000000000002;
+			packageReferences = (D10000000000000000000004 /* KeyboardShortcuts */);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F10000000000000000000003 /* Products */;
 			projectDirPath = "";
