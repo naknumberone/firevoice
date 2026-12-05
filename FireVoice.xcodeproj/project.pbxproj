@@ -6,10 +6,12 @@
 	objects = {
 
 /* Begin PBXFileReference section */
+		B10000000000000000000001 /* FireVoiceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = FireVoiceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F10000000000000000000006 /* FireVoice.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = FireVoice.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		B10000000000000000000002 /* FireVoiceTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = FireVoiceTests; sourceTree = "<group>"; };
 		F10000000000000000000005 /* FireVoice */ = {isa = PBXFileSystemSynchronizedRootGroup; path = FireVoice; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
@@ -18,19 +20,35 @@
 			isa = PBXGroup;
 			children = (
 				F10000000000000000000005 /* FireVoice */,
+				B10000000000000000000002 /* FireVoiceTests */,
 				F10000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
 		F10000000000000000000003 /* Products */ = {
 			isa = PBXGroup;
-			children = (F10000000000000000000006 /* FireVoice.app */);
+			children = (
+				F10000000000000000000006 /* FireVoice.app */,
+				B10000000000000000000001 /* FireVoiceTests.xctest */,
+			);
 			name = Products;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		B10000000000000000000003 /* FireVoiceTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000004;
+			buildPhases = (B10000000000000000000005 /* Sources */);
+			buildRules = ();
+			dependencies = (B10000000000000000000006 /* FireVoice */);
+			fileSystemSynchronizedGroups = (B10000000000000000000002 /* FireVoiceTests */);
+			name = FireVoiceTests;
+			productName = FireVoiceTests;
+			productReference = B10000000000000000000001 /* FireVoiceTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		F10000000000000000000004 /* FireVoice */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = F10000000000000000000009;
@@ -58,11 +76,20 @@
 			productRefGroup = F10000000000000000000003 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (F10000000000000000000004 /* FireVoice */);
+			targets = (
+				F10000000000000000000004 /* FireVoice */,
+				B10000000000000000000003 /* FireVoiceTests */,
+			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXSourcesBuildPhase section */
+		B10000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F10000000000000000000007 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -71,7 +98,47 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXContainerItemProxy section */
+		B10000000000000000000007 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F10000000000000000000004;
+			remoteInfo = FireVoice;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		B10000000000000000000006 /* FireVoice */ = {
+			isa = PBXTargetDependency;
+			target = F10000000000000000000004 /* FireVoice */;
+			targetProxy = B10000000000000000000007;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		B10000000000000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = local.firevoice.FireVoiceTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/FireVoice.app/Contents/MacOS/FireVoice";
+			};
+			name = Debug;
+		};
+		B10000000000000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = local.firevoice.FireVoiceTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/FireVoice.app/Contents/MacOS/FireVoice";
+			};
+			name = Release;
+		};
 		F1000000000000000000000A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -80,6 +147,7 @@
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 				ONLY_ACTIVE_ARCH = YES;
+				ENABLE_TESTABILITY = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
@@ -123,6 +191,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		B10000000000000000000004 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10000000000000000000008 /* Debug */,
+				B10000000000000000000009 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		F10000000000000000000008 = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
