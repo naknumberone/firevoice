@@ -156,12 +156,12 @@ final class AccessibilityDestination: TextDestination {
         return set(kAXSelectedTextAttribute, edit.replacement as CFString)
     }
 
-    func paste(_ text: String, replacing original: FieldState) -> (() -> Void)? {
+    func paste(_ text: String, replacing original: FieldState) async -> (() -> Void)? {
         guard let item = pasteItem else {
             trace.record("paste.commandMissing")
             return nil
         }
-        return Self.submitPaste(text, using: item, trace: trace) { read() == original }
+        return await Self.submitPaste(text, using: item, trace: trace) { read() == original }
     }
 
     private static func optionalText(_ element: AXUIElement, _ name: String) -> AXTextAttribute? {
@@ -211,13 +211,10 @@ extension AccessibilityDestination {
     static func submitPaste(
         _ text: String, using item: AXUIElement, board: NSPasteboard = .general,
         trace: DictationTrace, targetIsCurrent: () -> Bool
-    ) -> (() -> Void)? {
-        guard targetIsCurrent() else {
-            trace.record("paste.editorChanged")
-            return nil
-        }
-        guard let swap = PasteboardSwap(text, board: board) else {
-            trace.record("paste.clipboardUnavailable")
+    ) async -> (() -> Void)? {
+        guard let swap = await PasteboardSwap(text, board: board, canReplace: targetIsCurrent)
+        else {
+            trace.record("paste.editorOrClipboardUnavailable")
             return nil
         }
         guard Self.attribute(item, kAXEnabledAttribute) as? Bool == true else {
@@ -225,7 +222,7 @@ extension AccessibilityDestination {
             swap.restore()
             return nil
         }
-        guard targetIsCurrent(), swap.ownsClipboard else {
+        guard !Task.isCancelled, targetIsCurrent(), swap.ownsClipboard else {
             trace.record("paste.editorOrClipboardChanged")
             swap.restore()
             return nil

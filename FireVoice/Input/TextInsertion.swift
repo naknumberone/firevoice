@@ -8,7 +8,7 @@ protocol TextDestination: AnyObject {
     var focusedValue: String? { get }
     func read() -> FieldState?
     func write(_ edit: FieldEdit, from original: FieldState) -> Bool
-    func paste(_ text: String, replacing original: FieldState) -> (() -> Void)?
+    func paste(_ text: String, replacing original: FieldState) async -> (() -> Void)?
 }
 
 @MainActor
@@ -92,7 +92,7 @@ final class TextInsertion {
         var restoreClipboard: (() -> Void)?
         if edit.range == before.range, destination.supportsPaste {
             trace.record("delivery.method=paste")
-            guard let restore = destination.paste(edit.replacement, replacing: before) else {
+            guard let restore = await destination.paste(edit.replacement, replacing: before) else {
                 return false
             }
             restoreClipboard = restore

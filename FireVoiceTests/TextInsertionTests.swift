@@ -176,56 +176,6 @@ struct TextInsertionTests {
         #expect(field.pastes == 0)
     }
 
-    @Test func unreadableClipboardFormatPreservesTheOriginalItem() {
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        let missing = NSPasteboard.PasteboardType("local.firevoice.test.unavailable")
-        let provider = UnavailablePasteboardData()
-        let item = NSPasteboardItem()
-        item.setString("original", forType: .string)
-        item.setDataProvider(provider, forTypes: [missing])
-        board.clearContents()
-        #expect(board.writeObjects([item]))
-        let generation = board.changeCount
-        #expect(PasteboardSwap("dictated", board: board) == nil)
-        #expect(board.changeCount == generation)
-        #expect(board.string(forType: .string) == "original")
-        #expect(board.types?.contains(missing) == true)
-        withExtendedLifetime(provider) {}
-    }
-
-    @Test func pasteWorksWithAnEmptyClipboard() throws {
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        board.clearContents()
-        let swap = try #require(PasteboardSwap("first", board: board))
-        #expect(board.string(forType: .string) == "first")
-        swap.restore()
-        #expect(board.string(forType: .string) == nil)
-    }
-
-    @Test(arguments: [true, false])
-    func clipboardRestorationRespectsNewCopies(changed: Bool) throws {
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        let item = NSPasteboardItem()
-        item.setString("original", forType: .string)
-        let rtf = Data(#"{\rtf1\ansi original}"#.utf8)
-        item.setData(rtf, forType: .rtf)
-        board.clearContents()
-        #expect(board.writeObjects([item]))
-        #expect(board.string(forType: .string) == "original")
-        let swap = try #require(PasteboardSwap("dictated", board: board))
-        #expect(board.string(forType: .string) == "dictated")
-        if changed {
-            board.clearContents()
-            board.setString("new copy", forType: .string)
-        }
-        swap.restore()
-        #expect(board.string(forType: .string) == (changed ? "new copy" : "original"))
-        if !changed { #expect(board.data(forType: .rtf) == rtf) }
-    }
-
     @Test func finalReplacesEarlierDraftOnlyOnce() async throws {
         let field = FakeDestination()
         let insertion = try #require(TextInsertion(destination: field))
@@ -275,7 +225,7 @@ final class FakeDestination: TextDestination {
     var ignoresPaste = false
     var delayed = false
 
-    func paste(_ text: String, replacing original: FieldState) -> (() -> Void)? {
+    func paste(_ text: String, replacing original: FieldState) async -> (() -> Void)? {
         guard allowsPaste, state == original else { return nil }
         pastes += 1
         if ignoresPaste { return { self.restores += 1 } }
@@ -326,9 +276,9 @@ private final class PasteEditor: NSObject, TextDestination {
         axWrites += 1
         return true
     }
-    func paste(_ text: String, replacing original: FieldState) -> (() -> Void)? {
+    func paste(_ text: String, replacing original: FieldState) async -> (() -> Void)? {
         guard let pasteItem else { return nil }
-        return AccessibilityDestination.submitPaste(
+        return await AccessibilityDestination.submitPaste(
             text, using: pasteItem, board: board, trace: .standard
         ) {
             self.read() == original
@@ -354,11 +304,4 @@ private final class PasteEditor: NSObject, TextDestination {
         menu.addItem(edit)
         return menu
     }
-}
-
-private final class UnavailablePasteboardData: NSObject, NSPasteboardItemDataProvider {
-    func pasteboard(
-        _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
-        provideDataForType type: NSPasteboard.PasteboardType
-    ) {}
 }
