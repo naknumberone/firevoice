@@ -6,9 +6,16 @@ enum OnboardingStep: String, CaseIterable {
     case welcome, microphone, accessibility, keychain
 }
 
+struct OnboardingPageState: Equatable {
+    let step: OnboardingStep?
+    var confirmed = false
+}
+
 @MainActor
 final class OnboardingFlow: ObservableObject {
     @Published private(set) var step: OnboardingStep?
+    @Published private(set) var page: OnboardingPageState
+    private var confirmation: Task<Void, Never>?
     @Published private(set) var permissions: PermissionStatus
     @Published private(set) var busy = false
     @Published private(set) var message: String?
@@ -23,6 +30,7 @@ final class OnboardingFlow: ObservableObject {
     private let status: () -> PermissionStatus
     private(set) var promptingForKey = false
     private var foregroundCheck: Task<Void, Never>?
+    private var checkAgain = false
     private var running = false
     private var needsKeyAction: Bool
 
@@ -38,21 +46,18 @@ final class OnboardingFlow: ObservableObject {
         permissions = status()
         let progress = Progress(rawValue: defaults.integer(forKey: progressKey)) ?? .new
         needsKeyAction = progress != .completed
-        step = progress == .new ? .welcome : nil
+        let initial: OnboardingStep? = progress == .new ? .welcome : nil
+        step = initial
+        page = OnboardingPageState(step: initial)
         checkingLaunch = progress != .new
         controller.keyAccessFailed = { [weak self] error in self?.requireKeyAction(error) }
-    }
-
-    var providerName: String {
-        controller.providers.first { $0.id == controller.settings.providerID }?.name
-            ?? controller.settings.providerID
     }
 
     func begin() {
         guard step == .welcome else { return }
         defaults.set(Progress.started.rawValue, forKey: progressKey)
-        step = .microphone
-        refresh()
+        permissions = status()
+        move(to: missingPermission ?? .keychain)
     }
 
     func refresh() { refresh(probeKey: true) }
@@ -63,10 +68,10 @@ final class OnboardingFlow: ObservableObject {
         if let missing = missingPermission {
             stopInput()
             checkingLaunch = false
-            step = missing
+            move(to: missing)
         } else if needsKeyAction {
             checkingLaunch = false
-            step = .keychain
+            move(to: .keychain)
         } else if running {
             if probeKey { verifyCurrentKey() }
         } else {
@@ -77,17 +82,24 @@ final class OnboardingFlow: ObservableObject {
     }
 
     private func verifyCurrentKey() {
-        guard foregroundCheck == nil else { return }
-        let provider = controller.settings.providerID
+        guard foregroundCheck == nil else {
+            checkAgain = true
+            return
+        }
         foregroundCheck = Task {
-            let result = await keys.prepare(for: provider)
-            guard !Task.isCancelled else { return }
+            repeat {
+                checkAgain = false
+                let provider = controller.settings.providerID
+                let result = await keys.revalidate(for: provider)
+                guard !Task.isCancelled else { return }
+                if running, provider == controller.settings.providerID,
+                    case .failure(let error) = result
+                {
+                    requireKeyAction(error)
+                    return
+                }
+            } while checkAgain
             foregroundCheck = nil
-            if running, provider == controller.settings.providerID,
-                case .failure(let error) = result
-            {
-                requireKeyAction(error)
-            }
         }
     }
 
@@ -124,7 +136,7 @@ final class OnboardingFlow: ObservableObject {
         }
         if case .failure(let error) = result { requireKeyAction(error, interactive: interactively) }
         if let missing = missingPermission {
-            step = missing
+            move(to: missing)
             checkingLaunch = false
             return
         }
@@ -135,7 +147,7 @@ final class OnboardingFlow: ObservableObject {
         message = nil
         running = true
         controller.startInput(keys: keys, preparedProvider: provider)
-        step = nil
+        move(to: nil)
         checkingLaunch = false
     }
 
@@ -154,7 +166,31 @@ final class OnboardingFlow: ObservableObject {
         default:
             message = "The keychain could not be read. " + error.localizedDescription
         }
-        step = missingPermission ?? .keychain
+        move(to: missingPermission ?? .keychain)
+    }
+
+    private func move(to next: OnboardingStep?) {
+        guard step != next else { return }
+        let previous = step
+        step = next
+        confirmation?.cancel()
+        let showSuccess: Bool
+        switch previous {
+        case .microphone: showSuccess = permissions.microphone == .authorized
+        case .accessibility: showSuccess = permissions.accessibility && next != .microphone
+        case .keychain: showSuccess = next == nil
+        default: showSuccess = false
+        }
+        guard showSuccess, page.step == previous else {
+            page = OnboardingPageState(step: next)
+            return
+        }
+        page = OnboardingPageState(step: previous, confirmed: true)
+        confirmation = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(520))
+            guard !Task.isCancelled else { return }
+            self?.page = OnboardingPageState(step: next)
+        }
     }
 
     private func stopInput() {

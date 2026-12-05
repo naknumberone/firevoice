@@ -6,19 +6,16 @@ struct FirstLaunchContent: View {
     let controller: DictationController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var confirmed: OnboardingStep?
-
     var body: some View {
         Group {
             if flow.checkingLaunch {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(FireAppearance.page)
-            } else if let step = confirmed ?? flow.step {
+            } else if let step = flow.page.step {
                 OnboardingPage(
                     step: step, microphone: flow.permissions.microphone,
-                    provider: flow.providerName,
                     busy: flow.busy, message: flow.message, reduceMotion: reduceMotion,
-                    confirmed: confirmed != nil,
+                    confirmed: flow.page.confirmed,
                     perform: { perform(step) }, refresh: flow.refresh)
             } else {
                 SettingsView(
@@ -26,24 +23,9 @@ struct FirstLaunchContent: View {
                     opensDictation: flow.opensDictation)
             }
         }
-        .onChange(of: flow.step) { [previous = flow.step] current in
-            switch previous {
-            case .microphone where flow.permissions.microphone == .authorized,
-                .accessibility where flow.permissions.accessibility,
-                .keychain where current == nil:
-                confirmed = previous
-            default:
-                confirmed = nil
-            }
-        }
-        .task(id: confirmed) {
-            guard confirmed != nil else { return }
-            try? await Task.sleep(for: .milliseconds(520))
-            if !Task.isCancelled { confirmed = nil }
-        }
         .animation(
             reduceMotion ? .easeOut(duration: 0.12) : .easeInOut(duration: 0.32),
-            value: confirmed ?? flow.step)
+            value: flow.page.step)
     }
 
     private func perform(_ step: OnboardingStep) {
@@ -59,7 +41,6 @@ struct FirstLaunchContent: View {
 struct OnboardingPage: View {
     let step: OnboardingStep
     let microphone: AVAuthorizationStatus
-    let provider: String
     let busy: Bool
     let message: String?
     var reduceMotion = false
@@ -92,8 +73,8 @@ struct OnboardingPage: View {
             "Allow Fire Voice in Privacy & Security → Accessibility to use your dictation shortcut"
                 + " and insert words at the cursor. If it’s missing, add it with the + button."
         case .keychain:
-            "Fire Voice stores your " + provider
-                + " API key in Keychain. macOS may ask for your keychain password."
+            "Fire Voice stores the API key for your transcription service in Keychain. "
+                + "macOS may ask for your keychain password."
         }
     }
 
@@ -140,13 +121,12 @@ struct OnboardingPage: View {
                 Text(message).font(.callout).foregroundStyle(FireAppearance.accent)
                     .multilineTextAlignment(.center).padding(.horizontal, 32)
             }
-            if confirmed {
-                Label("Access granted", systemImage: "checkmark.circle.fill")
-                    .font(.callout).foregroundStyle(FireAppearance.accent)
-            }
             Divider().padding(.top, 10)
             HStack {
-                if step == .accessibility || (step == .microphone && microphone == .denied) {
+                if confirmed {
+                    Label("Access granted", systemImage: "checkmark.circle.fill")
+                        .font(.callout).foregroundStyle(FireAppearance.accent)
+                } else if step == .accessibility || (step == .microphone && microphone == .denied) {
                     Button("Check again", action: refresh).disabled(busy || confirmed)
                 }
                 Spacer()

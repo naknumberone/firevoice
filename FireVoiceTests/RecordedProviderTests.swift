@@ -7,6 +7,36 @@ import Testing
 struct RecordedProviderTests {
     private let options = TranscriptionOptions(languages: ["ru", "en"], terms: ["SwiftUI"])
 
+    @Test func freshInstallInsertsOpenAITranscriptAfterKeyRelease() async throws {
+        let settings = VoiceSettings(
+            defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        let field = FakeDestination()
+        let microphone = StubMicrophone {}
+        let http = TranscriptionHTTP { request, body in
+            #expect(request.url?.path == "/v1/audio/transcriptions")
+            #expect(body != nil)
+            return try response(to: request, json: #"{"text":"готово"}"#)
+        }
+        let provider = OpenAIProvider(
+            readKey: { _ in "fixture" },
+            socket: { _ in
+                Issue.record("A fresh installation started live transcription.")
+                return FixtureSocket()
+            }, http: http)
+        let controller = DictationController(
+            settings: settings, providers: [provider],
+            panel: SilentPanel(), microphone: { microphone }, secureInput: { false },
+            insertion: { _ in TextInsertion(destination: field) })
+        defer { controller.shutdown() }
+        controller.handle(.arm)
+        controller.handle(.hold)
+        microphone.output.continuation.yield(Data([1, 2, 3, 4]))
+        #expect(field.writes == 0)
+        controller.handle(.finish)
+        await wait { field.state?.value == "готово" }
+        #expect(field.writes == 1)
+    }
+
     @Test func openAIUploadsOneCompletedRecordingWithBothLanguagesAndDictionary() async throws {
         let contents = Data("recorded audio".utf8)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

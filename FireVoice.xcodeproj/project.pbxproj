@@ -99,7 +99,7 @@
 		F10000000000000000000004 /* FireVoice */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = F10000000000000000000009;
-			buildPhases = (F10000000000000000000007 /* Sources */, D10000000000000000000003 /* Frameworks */);
+			buildPhases = (F10000000000000000000007 /* Sources */, D10000000000000000000003 /* Frameworks */, F1000000000000000000000E /* Resources */);
 			packageProductDependencies = (D10000000000000000000002 /* KeyboardShortcuts */);
 			buildRules = ();
 			dependencies = ();
@@ -131,6 +131,15 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		F1000000000000000000000E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		B10000000000000000000005 /* Sources */ = {
@@ -216,6 +225,7 @@
 		F1000000000000000000000C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Fire Voice";
@@ -230,6 +240,7 @@
 		F1000000000000000000000D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Fire Voice";

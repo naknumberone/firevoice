@@ -22,7 +22,10 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 9) {
-                    EmberMark()
+                    Image(systemName: FireAppearance.flameSymbol)
+                        .font(.system(size: 23, weight: .medium))
+                        .foregroundStyle(Color(nsColor: FireAppearance.flameColor))
+                        .accessibilityHidden(true)
                     Text("Fire Voice").font(.system(size: 19, weight: .semibold))
                 }
                 .padding(.leading, 9)
@@ -84,10 +87,14 @@ struct SettingsView: View {
                             }.labelsHidden().fixedSize()
                         }.padding(14)
                         Divider()
-                        Picker("Live transcription", selection: $settings.livePolicy) {
-                            ForEach(LivePolicy.allCases, id: \.self) { policy in
-                                Text(policy.title).tag(policy)
-                            }
+                        HStack {
+                            Text("Live transcription")
+                            Spacer()
+                            Picker("Live transcription", selection: $settings.livePolicy) {
+                                ForEach(LivePolicy.allCases, id: \.self) { policy in
+                                    Text(policy.title).tag(policy)
+                                }
+                            }.labelsHidden().fixedSize()
                         }.padding(14)
                         Divider()
                         ProviderCredentials(

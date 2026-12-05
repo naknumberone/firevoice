@@ -131,7 +131,11 @@ struct DictationLifecycleTests {
     }
 
     func isolatedSettings() throws -> VoiceSettings {
-        VoiceSettings(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        let settings = VoiceSettings(
+            defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        settings.providerID = "soniox"
+        settings.livePolicy = .always
+        return settings
     }
 
     @Test func cancellingDictationLeavesTheSelectionIntact() async throws {
@@ -164,8 +168,7 @@ struct DictationLifecycleTests {
         let original = FieldState(value: "Use 🧪 here", range: NSRange(location: 4, length: 2))
         field.state = original
         let panel = SilentPanel()
-        let settings = VoiceSettings(
-            defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        let settings = try isolatedSettings()
         let controller = DictationController(
             settings: settings, providers: [StubProvider(session: session)],
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },

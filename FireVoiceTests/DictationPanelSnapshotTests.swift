@@ -102,6 +102,7 @@ struct DictationPanelSnapshotTests {
     ) throws -> DictationController {
         let settings = VoiceSettings(
             defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        settings.providerID = "soniox"
         settings.livePolicy = policy
         return DictationController(
             settings: settings, providers: [StubProvider(session: session)], panel: panel,

@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import IOKit.hidsystem
 
 @MainActor
 final class ActivationMonitor {
@@ -122,7 +121,10 @@ final class ActivationMonitor {
             enqueue([.dismiss])
             return false
         }
-        guard !settings.recordingBinding, acceptsInput() else { return false }
+        guard acceptsInput() else { return false }
+        if settings.recordingBinding {
+            return settings.captureRecordingEvent?(type, event) ?? false
+        }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyUp, hiddenKeys.remove(code) != nil {
             return true
@@ -179,42 +181,19 @@ final class ActivationMonitor {
 
     private func isDismissGesture(_ flags: CGEventFlags) -> Bool {
         let modifiers = flags.rawValue & Self.modifierMask
-        if modifiers == 0 { return true }
+        if flags.isDisjoint(with: ActivationModifier.flags) { return true }
         guard down else { return false }
-        switch settings.binding {
-        case .leftOption, .rightOption: return modifiers == CGEventFlags.maskAlternate.rawValue
-        case .shortcut(_, let required, _): return modifiers == required
+        if case .shortcut(_, let required, _) = settings.binding {
+            return modifiers == required
         }
+        let modifier = ActivationModifier.all.first { $0.binding == settings.binding }
+        return modifier?.isAlone(in: flags) == true
     }
 
     private func activation(
         _ type: CGEventType, _ event: CGEvent, _ code: UInt16
     ) -> Bool? {
-        switch settings.binding {
-        case .leftOption, .rightOption:
-            let left = settings.binding == .leftOption
-            let key = UInt16(left ? kVK_Option : kVK_RightOption)
-            if type == .flagsChanged, code == key {
-                let flag = UInt64(left ? NX_DEVICELALTKEYMASK : NX_DEVICERALTKEYMASK)
-                let sideFlags = UInt64(NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK)
-                let pressed =
-                    event.flags.rawValue & sideFlags != 0
-                    ? event.flags.rawValue & flag != 0
-                    : event.flags.contains(.maskAlternate) && !down
-                trace.record(
-                    "shortcut.flags previousDown=\(down) sideDown=\(event.flags.rawValue & flag != 0)"
-                        + " alt=\(event.flags.contains(.maskAlternate))"
-                )
-                guard down != pressed else { return false }
-                down = pressed
-                if !pressed
-                    || event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskShift])
-                {
-                    process(pressed ? .down : .release, at: Double(event.timestamp) / 1e9)
-                }
-                return false
-            }
-        case .shortcut(let key, let modifiers, _):
+        if case .shortcut(let key, let modifiers, _) = settings.binding {
             if type == .flagsChanged { return false }
             guard code == key else { return nil }
             if type == .keyUp, down {
@@ -229,6 +208,19 @@ final class ActivationMonitor {
                 }
                 return true
             }
+        } else if type == .flagsChanged,
+            let modifier = ActivationModifier.all.first(where: { $0.code == code }),
+            modifier.binding == settings.binding
+        {
+            let pressed = modifier.isPressed(in: event.flags, previouslyDown: down)
+            trace.record("shortcut.flags previousDown=\(down) pressed=\(pressed)")
+            guard down != pressed else { return false }
+            if pressed, event.flags.intersection(ActivationModifier.flags) != modifier.flag {
+                return nil
+            }
+            down = pressed
+            process(pressed ? .down : .release, at: Double(event.timestamp) / 1e9)
+            return modifier.binding == .function
         }
         return nil
     }

@@ -24,24 +24,6 @@ enum FireAppearance {
     }
 }
 
-struct EmberMark: View {
-    var body: some View {
-        Circle()
-            .fill(
-                RadialGradient(
-                    colors: [
-                        Color(red: 1, green: 0.84, blue: 0.55),
-                        Color(red: 0.97, green: 0.51, blue: 0.27),
-                        Color(red: 0.73, green: 0.26, blue: 0.12)
-                    ], center: .topLeading, startRadius: 1, endRadius: 27)
-            )
-            .overlay(Circle().strokeBorder(.white.opacity(0.23)))
-            .shadow(color: FireAppearance.accent.opacity(0.15), radius: 3, y: 1)
-            .frame(width: 23, height: 23)
-            .accessibilityHidden(true)
-    }
-}
-
 extension View {
     func fireSurface(_ color: Color = FireAppearance.card, radius: CGFloat = 14) -> some View {
         background(color, in: RoundedRectangle(cornerRadius: radius, style: .continuous))

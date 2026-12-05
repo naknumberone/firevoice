@@ -1,4 +1,23 @@
+# macOS and personal Xcode settings
 .DS_Store
-DerivedData/
 xcuserdata/
+*.xcuserstate
+
+# Local builds, archives and test results
+DerivedData/
 /build/
+.build/
+*.app/
+*.dSYM/
+*.xcarchive/
+*.xcresult/
+*.log
+
+# Local credentials and signing files
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile

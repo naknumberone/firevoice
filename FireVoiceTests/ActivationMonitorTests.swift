@@ -77,6 +77,37 @@ struct ActivationMonitorTests {
         #expect(input.actions == [.arm, .hold, .finish, .arm, .handsFree])
     }
 
+    @Test func recordedModifiersActivateOnHoldAndDoubleTap() async throws {
+        func check(_ binding: ActivationBinding, _ code: Int, _ flag: CGEventFlags) async throws {
+            let input = try Fixture()
+            input.settings.binding = binding
+            for (time, pressed) in [
+                (0.0, true), (0.5, false), (1.0, true), (1.1, false),
+                (1.2, true), (1.3, false)
+            ] {
+                let consumed = try input.key(code, .flagsChanged, pressed ? flag : [], at: time)
+                #expect(consumed == (binding == .function))
+            }
+            await input.drain()
+            #expect(input.actions == [.arm, .hold, .finish, .arm, .handsFree])
+        }
+        try await check(.function, kVK_Function, .maskSecondaryFn)
+        try await check(.leftCommand, kVK_Command, .maskCommand)
+        try await check(.rightCommand, kVK_RightCommand, .maskCommand)
+        try await check(.leftControl, kVK_Control, .maskControl)
+        try await check(.rightControl, kVK_RightControl, .maskControl)
+    }
+
+    @Test func commandChordPassesThroughAndCancelsDictation() async throws {
+        let input = try Fixture()
+        input.settings.binding = .rightCommand
+        #expect(try !input.key(kVK_RightCommand, .flagsChanged, .maskCommand, at: 0))
+        #expect(try !input.key(kVK_ANSI_C, .keyDown, .maskCommand, at: 0.1))
+        #expect(try !input.key(kVK_RightCommand, .flagsChanged, [], at: 0.2))
+        await input.drain()
+        #expect(input.actions == [.arm, .cancel])
+    }
+
     @Test func recordedShortcutRespondsToPressAndRelease() async throws {
         let input = try Fixture()
         let modifiers = CGEventFlags([.maskShift, .maskControl])

@@ -1,19 +1,5 @@
 import SwiftUI
 
-enum ActivationBinding: Codable, Equatable, Hashable {
-    case leftOption
-    case rightOption
-    case shortcut(code: UInt16, modifiers: UInt64, label: String)
-
-    var title: String {
-        switch self {
-        case .leftOption: "Left Option"
-        case .rightOption: "Right Option"
-        case .shortcut(_, _, let label): label
-        }
-    }
-}
-
 enum LivePolicy: String, CaseIterable {
     case never, handsFree, always
 
@@ -33,6 +19,7 @@ enum LivePolicy: String, CaseIterable {
 @MainActor
 final class VoiceSettings: ObservableObject {
     @Published var recordingBinding = false
+    var captureRecordingEvent: ((CGEventType, CGEvent) -> Bool)?
     private let defaults: UserDefaults
     @Published private(set) var terms: [String]
     @Published var binding: ActivationBinding {
@@ -53,8 +40,8 @@ final class VoiceSettings: ObservableObject {
                 try? JSONDecoder().decode(ActivationBinding.self, from: $0)
             } ?? .leftOption
         livePolicy =
-            defaults.string(forKey: "livePolicy").flatMap(LivePolicy.init(rawValue:)) ?? .always
-        providerID = defaults.string(forKey: "providerID") ?? "soniox"
+            defaults.string(forKey: "livePolicy").flatMap(LivePolicy.init(rawValue:)) ?? .never
+        providerID = defaults.string(forKey: "providerID") ?? "openai"
     }
 
     func canSave(_ value: String, replacing original: String?) -> Bool {

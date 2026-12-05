@@ -53,6 +53,52 @@ struct ShortcutRecorderTests {
         #expect(recorded == [code == kVK_Option ? .leftOption : .rightOption])
     }
 
+    @Test func standaloneModifiersRecordOnReleaseAndSurviveReload() throws {
+        func check(_ code: Int, _ flags: NSEvent.ModifierFlags, _ expected: ActivationBinding)
+            throws
+        {
+            let suite = UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = VoiceSettings(defaults: defaults)
+            let session = ShortcutRecorderController { settings.binding = $0 }
+            session.observe(try key(.flagsChanged, code, flags))
+            #expect(settings.binding == .leftOption)
+            session.observe(try key(.flagsChanged, code, []))
+            #expect(VoiceSettings(defaults: defaults).binding == expected)
+        }
+        try check(kVK_Function, .function, .function)
+        try check(kVK_Command, .command, .leftCommand)
+        try check(kVK_RightCommand, .command, .rightCommand)
+        try check(kVK_Control, .control, .leftControl)
+        try check(kVK_RightControl, .control, .rightControl)
+    }
+
+    @Test func globeEventsAreConsumedByTheActiveRecorderBeforeTextInput() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = VoiceSettings(defaults: defaults)
+        settings.recordingBinding = true
+        let session = ShortcutRecorderController(settings: settings) { settings.binding = $0 }
+        let window = RecorderWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 45),
+            styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = session.view
+        session.viewDidAppear()
+        defer { session.viewWillDisappear() }
+        let monitor = ActivationMonitor(
+            settings: settings, secureInput: { false }, canDismiss: { false },
+            onAction: { _ in Issue.record("Dictation started while recording a shortcut") })
+        let press = try #require(key(.flagsChanged, kVK_Function, .function).cgEvent)
+        let release = try #require(key(.flagsChanged, kVK_Function, []).cgEvent)
+        #expect(!monitor.consume(.flagsChanged, press))
+        window.receivesKeyboardInput = true
+        #expect(monitor.consume(.flagsChanged, press))
+        #expect(monitor.consume(.flagsChanged, release))
+        #expect(settings.binding == .function)
+    }
+
     @Test func optionInAChordIsNotRecordedAsBareOption() throws {
         var recorded: [ActivationBinding] = []
         let session = ShortcutRecorderController { recorded.append($0) }
@@ -72,4 +118,9 @@ struct ShortcutRecorderTests {
                 characters: "", charactersIgnoringModifiers: "", isARepeat: false,
                 keyCode: UInt16(code)))
     }
+}
+
+private final class RecorderWindow: NSWindow {
+    var receivesKeyboardInput = false
+    override var isKeyWindow: Bool { receivesKeyboardInput }
 }

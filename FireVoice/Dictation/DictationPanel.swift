@@ -36,7 +36,7 @@ final class DictationPanel: DictationPresenting {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .floating
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -52,14 +52,11 @@ final class DictationPanel: DictationPresenting {
                 ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
                 ?? NSScreen.main
         else { return }
-        let frame = screen.visibleFrame
         let size = surface.update(
-            content, limit: min(360, max(80, frame.width - 32)),
+            content, limit: min(360, max(80, screen.visibleFrame.width - 32)),
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
-        let rect = NSRect(
-            x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 36,
-            width: size.width, height: size.height)
+        let rect = Self.placement(size: size, screen: screen.frame)
         if panel.frame != rect { panel.setFrame(rect, display: false) }
         if !isVisible { panel.orderFrontRegardless() }
         isVisible = true
@@ -69,6 +66,12 @@ final class DictationPanel: DictationPresenting {
                 self?.hide()
             }
         }
+    }
+
+    static func placement(size: NSSize, screen: NSRect) -> NSRect {
+        NSRect(
+            x: (screen.midX - size.width / 2).rounded(), y: screen.minY + 4,
+            width: size.width, height: size.height)
     }
 
     func hide() {

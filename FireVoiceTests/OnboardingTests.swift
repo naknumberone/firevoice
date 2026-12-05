@@ -38,7 +38,7 @@ struct OnboardingTests {
         await flow.accessKeychain()
         #expect(flow.step == nil)
         await wait { controller.inputAvailable }
-        #expect(backend.state.withLock { $0.reads } == ["soniox": 2])
+        #expect(backend.state.withLock { $0.reads } == [settings.providerID: 2])
         backend.state.withLock { $0.denyReads = true }
         flow.refresh()
         await wait { flow.step == .keychain }
@@ -52,6 +52,7 @@ struct OnboardingTests {
     @Test func restartAndProviderChangeOnlyProbeSilentlyAndDropStaleKeys() async throws {
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
         let settings = VoiceSettings(defaults: defaults)
+        settings.providerID = "soniox"
         let calls = OSAllocatedUnfairLock(initialState: [String]())
         let keys = ProviderKey(
             readItem: { id in
@@ -104,6 +105,7 @@ struct OnboardingTests {
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
         let settings = VoiceSettings(defaults: defaults)
         let controller = DictationController(settings: settings)
+        settings.providerID = "soniox"
         let reads = OSAllocatedUnfairLock(initialState: [String]())
         let release = DispatchSemaphore(value: 0)
         let keys = ProviderKey(
