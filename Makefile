@@ -1,4 +1,4 @@
-.PHONY: lint format
+.PHONY: lint format dmg
 
 lint:
 	swiftlint lint --strict --cache-path DerivedData/SwiftLint FireVoice FireVoiceTests
@@ -6,3 +6,6 @@ lint:
 
 format:
 	xcrun swift-format format --in-place --recursive FireVoice FireVoiceTests
+
+dmg:
+	@bash scripts/build-dmg.sh
