@@ -136,7 +136,8 @@ final class ActivationMonitor {
             timer?.cancel()
             gesture = ActivationGesture()
             hiddenKeys.insert(code)
-            enqueue([.dismiss])
+            // Revoke the active dictation before a queued transcript can reach the editor.
+            onAction(.dismiss)
             return true
         }
         if let consumed = activation(type, event, code) {

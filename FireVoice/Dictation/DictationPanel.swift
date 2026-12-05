@@ -5,20 +5,12 @@ enum DictationContent {
     case recording(MicrophoneMeter)
     case processing
     case livePreview(String)
-    case transcript(String)
-    case message(String)
+    case error(accessibilityLabel: String)
 
     var text: String {
         switch self {
-        case .recording, .processing: ""
-        case .livePreview(let text), .transcript(let text), .message(let text): text
-        }
-    }
-
-    var hasIndicator: Bool {
-        switch self {
-        case .recording, .processing: true
-        case .livePreview, .transcript, .message: false
+        case .recording, .processing, .error: ""
+        case .livePreview(let text): text
         }
     }
 }
@@ -34,11 +26,13 @@ protocol DictationPresenting: AnyObject {
 final class DictationPanel: DictationPresenting {
     private lazy var surface = TranscriptSurface(frame: .zero)
     private(set) var isVisible = false
+    private var errorDismissal: Task<Void, Never>?
 
     private lazy var window: NSPanel = {
         let panel = NSPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
+        panel.ignoresMouseEvents = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -51,6 +45,7 @@ final class DictationPanel: DictationPresenting {
     }()
 
     func show(_ content: DictationContent) {
+        errorDismissal?.cancel()
         let panel = window
         guard
             let screen = (isVisible ? panel.screen : nil)
@@ -62,20 +57,23 @@ final class DictationPanel: DictationPresenting {
             content, limit: min(360, max(80, frame.width - 32)),
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
-        panel.ignoresMouseEvents =
-            switch content {
-            case .recording, .processing, .livePreview: true
-            case .transcript, .message: false
-            }
         let rect = NSRect(
             x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 36,
             width: size.width, height: size.height)
         if panel.frame != rect { panel.setFrame(rect, display: false) }
         if !isVisible { panel.orderFrontRegardless() }
         isVisible = true
+        if case .error = content {
+            errorDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                self?.hide()
+            }
+        }
     }
 
     func hide() {
+        errorDismissal?.cancel()
+        errorDismissal = nil
         guard isVisible else { return }
         window.orderOut(nil)
         surface.clear()
@@ -89,11 +87,13 @@ final class TranscriptSurface: NSView {
     private let scroll = NSScrollView()
     private let indicator = RecordingIndicator(
         frame: NSRect(origin: .zero, size: RecordingIndicator.size))
+    private let errorIcon = NSImageView(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
     private let backdrop = CAGradientLayer()
+    private enum Layout { case text, recording, error }
+
     private struct Presentation: Equatable {
         let text: String
-        let isTranscript: Bool
-        let hasIndicator: Bool
+        let layout: Layout
         let widthLimit: CGFloat
         let reduceMotion: Bool
         let reduceTransparency: Bool
@@ -117,6 +117,15 @@ final class TranscriptSurface: NSView {
         backdrop.endPoint = CGPoint(x: 0.5, y: 0)
         layer?.addSublayer(backdrop)
         addSubview(indicator)
+        errorIcon.image = NSImage(
+            systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        errorIcon.symbolConfiguration = NSImage.SymbolConfiguration(
+            pointSize: 14, weight: .semibold)
+        errorIcon.contentTintColor = NSColor(srgbRed: 1, green: 0.53, blue: 0.39, alpha: 1)
+        errorIcon.imageScaling = .scaleProportionallyUpOrDown
+        errorIcon.setAccessibilityElement(true)
+        errorIcon.setAccessibilityRole(.image)
+        addSubview(errorIcon)
         textView.drawsBackground = false
         textView.isEditable = false
         textView.isSelectable = false
@@ -139,31 +148,25 @@ final class TranscriptSurface: NSView {
         reduceTransparency: Bool = false
     ) -> NSSize {
         let text = content.text
-        let animatingWords: Bool
-        switch content {
-        case .recording(let meter):
-            indicator.display(meter: meter, reduceMotion: reduceMotion)
-            animatingWords = false
-        case .processing:
-            indicator.display(meter: nil, reduceMotion: reduceMotion)
-            animatingWords = false
-        case .livePreview, .transcript, .message:
-            if !indicator.isHidden { indicator.clear() }
-            if case .message = content { animatingWords = false } else { animatingWords = true }
-        }
+        let layout = configureIndicator(for: content, reduceMotion: reduceMotion)
         let next = Presentation(
-            text: text, isTranscript: animatingWords, hasIndicator: content.hasIndicator,
+            text: text, layout: layout,
             widthLimit: limit, reduceMotion: reduceMotion, reduceTransparency: reduceTransparency)
         guard next != presentation else { return frame.size }
         presentation = next
-        indicator.isHidden = !content.hasIndicator
+        if layout != .recording && !indicator.isHidden { indicator.clear() }
+        indicator.isHidden = layout != .recording
+        errorIcon.isHidden = layout != .error
         let padding: CGFloat = 8
         let hasText = !text.allSatisfy(\.isWhitespace)
         let textSize = hasText ? layoutText(text, width: max(1, limit - 2 * padding)) : .zero
         let viewport = min(textSize.height, 104)
         let contentSize =
-            content.hasIndicator
-            ? RecordingIndicator.size : NSSize(width: textSize.width, height: viewport)
+            switch layout {
+            case .recording: RecordingIndicator.size
+            case .error: errorIcon.frame.size
+            case .text: NSSize(width: textSize.width, height: viewport)
+            }
         let height = contentSize.height + 8
         let size = NSSize(width: 2 * padding + contentSize.width, height: height)
         setFrameSize(size)
@@ -176,8 +179,9 @@ final class TranscriptSurface: NSView {
         ]
         layer?.cornerRadius = min(height / 2, 13)
         CATransaction.commit()
-        indicator.setFrameOrigin(
-            NSPoint(x: padding, y: floor((height - RecordingIndicator.size.height) / 2)))
+        let origin = NSPoint(x: padding, y: floor((height - contentSize.height) / 2))
+        indicator.setFrameOrigin(origin)
+        errorIcon.setFrameOrigin(origin)
         scroll.isHidden = !hasText
         if hasText {
             scroll.frame = NSRect(
@@ -186,8 +190,24 @@ final class TranscriptSurface: NSView {
             textView.frame = NSRect(origin: .zero, size: textSize)
             scroll.contentView.scroll(to: NSPoint(x: 0, y: textSize.height - viewport))
         }
-        updateAnimation(text: text, animated: hasText && animatingWords && !reduceMotion)
+        updateAnimation(text: text, animated: hasText && !reduceMotion)
         return size
+    }
+
+    private func configureIndicator(for content: DictationContent, reduceMotion: Bool) -> Layout {
+        switch content {
+        case .recording(let meter):
+            indicator.display(meter: meter, reduceMotion: reduceMotion)
+            return .recording
+        case .processing:
+            indicator.display(meter: nil, reduceMotion: reduceMotion)
+            return .recording
+        case .error(let label):
+            errorIcon.setAccessibilityLabel(label)
+            return .error
+        case .livePreview:
+            return .text
+        }
     }
 
     private func layoutText(_ text: String, width: CGFloat) -> NSSize {

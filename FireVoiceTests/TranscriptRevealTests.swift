@@ -57,7 +57,7 @@ struct TranscriptRevealTests {
         #expect(reveal.words.allSatisfy { $0.opacity(at: 8.4) == 1 })
     }
 
-    @MainActor @Test func surfaceRevealsTextAndClearsAnimationForStatusAndReducedMotion()
+    @MainActor @Test func surfaceRevealsTextAndClearsAnimationForReducedMotion()
         async throws
     {
         let surface = TranscriptSurface(frame: .zero)
@@ -69,22 +69,20 @@ struct TranscriptRevealTests {
                 .foregroundColor, atCharacterIndex: index,
                 effectiveRange: nil) as? NSColor)?.alphaComponent ?? 1
         }
-        surface.update(.transcript("Swift"), limit: 280, reduceMotion: false)
+        surface.update(.livePreview("Swift"), limit: 280, reduceMotion: false)
         #expect(opacity(at: 0) == 0)
         let deadline = ContinuousClock.now + .seconds(2)
         while opacity(at: 0) < 1, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(16))
         }
         #expect(opacity(at: 0) == 1)
-        surface.update(.transcript("Swift и API"), limit: 280, reduceMotion: false)
+        surface.update(.livePreview("Swift и API"), limit: 280, reduceMotion: false)
         #expect(opacity(at: 0) == 1)
         #expect(opacity(at: 8) == 0)
-        surface.update(.transcript("Swift и API"), limit: 280, reduceMotion: true)
+        surface.update(.livePreview("Swift и API"), limit: 280, reduceMotion: true)
         #expect(opacity(at: 8) == 1)
-        surface.update(.message("Microphone unavailable."), limit: 280, reduceMotion: false)
-        #expect(opacity(at: 0) == 1)
         surface.clear()
-        surface.update(.transcript("Swift"), limit: 280, reduceMotion: false)
+        surface.update(.livePreview("Swift"), limit: 280, reduceMotion: false)
         #expect(opacity(at: 0) == 0)
         surface.clear()
     }
@@ -123,7 +121,7 @@ struct TranscriptRevealTests {
         let font = try #require(
             editor.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
         #expect(font.pointSize == 13)
-        surface.update(.transcript("Swift"), limit: 360, reduceMotion: true)
+        surface.update(.livePreview("Swift"), limit: 360, reduceMotion: true)
         #expect(indicator.isHidden && !scroll.isHidden)
     }
 
@@ -144,10 +142,10 @@ struct TranscriptRevealTests {
 
     @MainActor @Test func longTranscriptsWrapAndKeepTheLastLineVisible() throws {
         let surface = TranscriptSurface(frame: .zero)
-        let short = surface.update(.transcript("Привет"), limit: 280, reduceMotion: true)
+        let short = surface.update(.livePreview("Привет"), limit: 280, reduceMotion: true)
         let phrase = Array(repeating: "Привет, SwiftUI и WebSocket.", count: 40).joined(
             separator: "\n")
-        let long = surface.update(.transcript(phrase), limit: 280, reduceMotion: true)
+        let long = surface.update(.livePreview(phrase), limit: 280, reduceMotion: true)
         let scroll = try #require(surface.subviews.compactMap { $0 as? NSScrollView }.first)
         let editor = try #require(scroll.documentView as? NSTextView)
         #expect(short.width < 100)

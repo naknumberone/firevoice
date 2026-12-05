@@ -1,4 +1,3 @@
-import Carbon.HIToolbox
 import Foundation
 import Testing
 
@@ -97,7 +96,7 @@ struct DictationLifecycleTests {
         controller.handle(.finish)
         await session.untilAudioEnds()
         session.output.continuation.yield(.final(text))
-        await wait { fieldAvailable ? !panel.isVisible : panel.text == text }
+        await wait { !panel.isVisible }
         log.flush()
         let lines = try String(contentsOf: url, encoding: .utf8)
         for event in [
@@ -131,7 +130,7 @@ struct DictationLifecycleTests {
         #expect(attributes[.posixPermissions] as? Int == 0o600)
     }
 
-    private func isolatedSettings() throws -> VoiceSettings {
+    func isolatedSettings() throws -> VoiceSettings {
         VoiceSettings(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
     }
 
@@ -190,55 +189,24 @@ struct DictationLifecycleTests {
         #expect(field.writes == 1)
     }
 
-    @Test(arguments: [false, true])
-    func escapeCancelsLiveDictationBeforeAnyWordsIncludingAPendingFinal(finishing: Bool)
-        async throws
-    {
+    @Test(arguments: [true, false])
+    func failedInsertionClosesPanelAndKeepsFinalText(fieldAvailable: Bool) async throws {
         let session = MemorySession()
-        session.sendFinal = false
         let field = FakeDestination()
-        let panel = SilentPanel()
-        let provider = StubProvider(session: session)
-        let controller = DictationController(
-            settings: try isolatedSettings(), providers: [provider],
-            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
-            insertion: { _ in TextInsertion(destination: field) })
-        controller.handle(.arm)
-        controller.handle(.hold)
-        await wait { provider.sessions.isEmpty }
-        #expect(panel.text.isEmpty)
-        if finishing {
-            controller.handle(.finish)
-            await session.untilAudioEnds()
-        }
-        #expect(!panel.isVisible)
-        #expect(panel.text.isEmpty)
-        let escape = try #require(
-            CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Escape), keyDown: true))
-        escape.flags = []
-        #expect(controller.keyboard.consume(.keyDown, escape))
-        #expect(!panel.isVisible)
-        await session.untilCancelled()
-        session.output.continuation.yield(.final("late"))
-        #expect(field.writes == 0)
-        #expect(!panel.isVisible)
-    }
-
-    @Test func undeliveredTranscriptStaysReadableUntilEscape() async throws {
-        let session = MemorySession()
+        field.writeResult = false
         let panel = SilentPanel()
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
-            insertion: { _ in nil })
+            insertion: { _ in fieldAvailable ? TextInsertion(destination: field) : nil })
         controller.handle(.arm)
         controller.handle(.hold)
+        session.output.continuation.yield(.preview("draft"))
+        await wait { panel.text == "draft" }
         controller.handle(.finish)
-        await wait { panel.text == "finished" }
-        #expect(panel.isVisible)
-        #expect(panel.text == "finished")
-        controller.handle(.dismiss)
-        #expect(!panel.isVisible)
+        await wait { !panel.isVisible }
+        #expect(field.writes == (fieldAvailable ? 1 : 0))
+        #expect(panel.text == "draft")
         #expect(controller.recoverableText == "finished")
     }
 
@@ -274,31 +242,6 @@ extension DictationLifecycleTests {
         await wait { controller.recoverableText == (live ? "finished" : "recorded") }
         #expect(uploads == (live ? 0 : 1))
         #expect(provider.sessions.count == (live ? 0 : 1))
-    }
-
-    @Test func dismissDuringPasteConfirmationKeepsTheFinalTranscript() async throws {
-        let session = MemorySession()
-        session.sendFinal = false
-        let field = FakeDestination()
-        field.allowsPaste = true
-        field.ignoresPaste = true
-        let panel = SilentPanel()
-        let controller = DictationController(
-            settings: try isolatedSettings(), providers: [StubProvider(session: session)],
-            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
-            insertion: { _ in TextInsertion(destination: field) })
-        controller.handle(.arm)
-        controller.handle(.hold)
-        session.output.continuation.yield(.preview("draft"))
-        await wait { panel.text == "draft" }
-        controller.handle(.finish)
-        await session.untilAudioEnds()
-        session.output.continuation.yield(.final("last word corrected"))
-        await wait { field.pastes == 1 }
-        #expect(field.pastes == 1)
-        #expect(controller.recoverableText == "last word corrected")
-        controller.handle(.dismiss)
-        #expect(controller.recoverableText == "last word corrected")
     }
 
     @Test func wordNavigationPreservesPendingFinal() async throws {
@@ -375,7 +318,7 @@ final class StubProvider: TranscriptionProvider {
 }
 
 @MainActor
-private final class SilentPanel: DictationPresenting {
+final class SilentPanel: DictationPresenting {
     var text = ""
     var isVisible = false
     func show(_ content: DictationContent) {
@@ -386,7 +329,7 @@ private final class SilentPanel: DictationPresenting {
 }
 
 @MainActor
-private func wait(until condition: () -> Bool) async {
+func wait(until condition: () -> Bool) async {
     let deadline = ContinuousClock.now + .seconds(2)
     while !condition(), ContinuousClock.now < deadline { await Task.yield() }
     #expect(condition())

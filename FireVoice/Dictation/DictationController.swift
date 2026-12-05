@@ -17,13 +17,13 @@ final class DictationController {
         var insertion: TextInsertion?
         var preview = ""
         let trace: DictationTrace
-        var receivedPreview = false
+        var hasShownWords = false
         var handsFree = false
         var stopping = false
         var usesLive: Bool { livePolicy.usesLive(handsFree: handsFree) }
 
         var presentation: DictationContent? {
-            if usesLive {
+            if usesLive && hasShownWords {
                 return preview.allSatisfy(\.isWhitespace) ? nil : .livePreview(preview)
             }
             return stopping ? .processing : .recording(microphone.meter)
@@ -199,8 +199,8 @@ final class DictationController {
 
     private func preview(_ text: String) {
         guard let attempt else { return }
-        if !attempt.receivedPreview {
-            attempt.receivedPreview = true
+        if !attempt.hasShownWords && !text.allSatisfy(\.isWhitespace) {
+            attempt.hasShownWords = true
             attempt.trace.record("provider.firstPreview")
         }
         attempt.preview = text
@@ -217,15 +217,10 @@ final class DictationController {
             let inserted = await current.insertion?.finish(text) == true
             guard attempt === current else { return }
             attempt = nil
-            defer { prepareWhenIdle() }
             current.trace.record(inserted ? "delivery.inserted" : "delivery.notInserted")
-            if text.isEmpty || inserted {
-                panel.hide()
-                current.trace.record("panel.hidden")
-            } else {
-                panel.show(.transcript(text))
-                current.trace.record("panel.retained")
-            }
+            panel.hide()
+            current.trace.record("panel.hidden")
+            prepareWhenIdle()
         }
     }
 
@@ -239,10 +234,8 @@ final class DictationController {
         if candidate == nil { keyboard.reset() }
         if let draft = current?.preview, !draft.isEmpty {
             recoverableText = draft
-            panel.show(.message(error.localizedDescription + "\n" + draft))
-        } else {
-            panel.show(.message(error.localizedDescription))
         }
+        panel.show(.error(accessibilityLabel: error.localizedDescription))
     }
 
     func shutdown() {
