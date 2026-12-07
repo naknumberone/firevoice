@@ -2,9 +2,13 @@ import SwiftUI
 
 struct DictionaryView: View {
     @ObservedObject var settings: VoiceSettings
-    @State private var editing = false
-    @State private var original: String?
-    @State private var draft = ""
+    let termIssue: (String) -> String?
+    private struct EditorSelection: Identifiable {
+        let id = UUID()
+        let original: String?
+    }
+
+    @State private var editor: EditorSelection?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -12,7 +16,7 @@ struct DictionaryView: View {
                 Text("Dictionary").font(.title.bold())
                 Spacer()
                 Button {
-                    edit(nil)
+                    editor = EditorSelection(original: nil)
                 } label: {
                     Label("Add Term", systemImage: "plus")
                 }
@@ -41,7 +45,8 @@ struct DictionaryView: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(settings.terms, id: \.self) { term in
                                 TermRow(
-                                    term: term, edit: { edit(term) },
+                                    term: term, issue: termIssue(term),
+                                    edit: { editor = EditorSelection(original: term) },
                                     remove: { settings.removeTerm(term) })
                                 if term != settings.terms.last { Divider() }
                             }
@@ -52,43 +57,70 @@ struct DictionaryView: View {
             }
         }
         .padding(26)
-        .sheet(isPresented: $editing) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(original == nil ? "Add Term" : "Edit Term").font(.title2.bold())
-                TextField("Term", text: $draft).textFieldStyle(.roundedBorder)
-                HStack {
-                    Spacer()
-                    Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
-                    Button("Save") {
-                        if settings.saveTerm(draft, replacing: original) { editing = false }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(FireActionStyle())
-                    .disabled(!settings.canSave(draft, replacing: original))
-                }
-            }.padding(24).frame(width: 340).background(FireAppearance.page)
+        .sheet(item: $editor) { selection in
+            TermEditor(settings: settings, original: selection.original, termIssue: termIssue)
         }
     }
+}
 
-    private func edit(_ term: String?) {
-        original = term
-        draft = term ?? ""
-        editing = true
+private struct TermEditor: View {
+    @ObservedObject var settings: VoiceSettings
+    let original: String?
+    let termIssue: (String) -> String?
+    @State private var draft: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(settings: VoiceSettings, original: String?, termIssue: @escaping (String) -> String?) {
+        self.settings = settings
+        self.original = original
+        self.termIssue = termIssue
+        _draft = State(initialValue: original ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(original == nil ? "Add Term" : "Edit Term").font(.title2.bold())
+                .accessibilityIdentifier("dictionary.editor.title")
+            TextField("Term", text: $draft).textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("dictionary.draft")
+            if let issue = termIssue(draft.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                Text(issue).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("dictionary.warning")
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    if settings.saveTerm(draft, replacing: original) { dismiss() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(FireActionStyle())
+                .disabled(!settings.canSave(draft, replacing: original))
+            }
+        }.padding(24).frame(width: 340).background(FireAppearance.page)
     }
 }
 
 private struct TermRow: View {
     let term: String
+    let issue: String?
     let edit: () -> Void
     let remove: () -> Void
     @State private var confirmingRemoval = false
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(term).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading) {
+                Text(term).textSelection(.enabled)
+                if let issue {
+                    Label(issue, systemImage: "exclamationmark.triangle").font(.caption)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 Button("Edit", action: edit)
+                    .accessibilityIdentifier("dictionary.edit.\(term)")
                 Button("Remove") { confirmingRemoval = true }
+                    .accessibilityIdentifier("dictionary.remove.\(term)")
                     .confirmationDialog(
                         Text(term), isPresented: $confirmingRemoval, titleVisibility: .visible
                     ) {

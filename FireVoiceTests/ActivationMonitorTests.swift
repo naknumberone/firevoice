@@ -7,12 +7,17 @@ import Testing
 
 @MainActor
 struct ActivationMonitorTests {
-    @Test func protectedInputPassesThroughAndInvalidatesQueuedActivation() async throws {
+    @Test func protectedInputInvalidatesQueuedActivation() async throws {
         let input = try Fixture()
         try input.flag(kVK_Option, UInt64(NX_DEVICELALTKEYMASK), at: 0)
         input.secure = true
         await input.drain()
         #expect(!input.actions.contains(.arm))
+    }
+
+    @Test func shortcutsPassThroughUntilProtectedInputEnds() async throws {
+        let input = try Fixture()
+        input.secure = true
         input.panelVisible = true
         #expect(try !input.key(kVK_Escape, .keyDown, [], at: 0.1))
         input.settings.binding = .shortcut(
@@ -39,63 +44,107 @@ struct ActivationMonitorTests {
         #expect(input.actions == [.dismiss])
     }
 
-    @Test func shortcutNeedsAccessibilityAndRetriesAfterPermissionGrant() {
+    @Test func shortcutConnectsAfterAccessibilityIsGranted() {
         var attempts = 0
         func attach() -> Bool {
             attempts += 1
             return true
         }
-        var mode = ActivationMonitor.Mode.unavailable.connect(accessibility: false, attach: attach)
-        #expect(mode == .unavailable)
-        #expect(attempts == 0)
-        mode = mode.connect(accessibility: true, attach: attach)
-        #expect(mode == .active)
-        mode = mode.connect(accessibility: true, attach: attach)
-        #expect(mode == .active)
-        mode = mode.connect(accessibility: false, attach: attach)
-        #expect(mode == .unavailable)
+        let denied = ActivationMonitor.Mode.unavailable.connect(
+            accessibility: false, attach: attach)
+        #expect(denied == .unavailable && attempts == 0)
+        #expect(denied.connect(accessibility: true, attach: attach) == .active)
         #expect(attempts == 1)
     }
 
-    @Test func failedAttachmentIsReportedEvenWhenPermissionIsGranted() {
-        let mode = ActivationMonitor.Mode.unavailable.connect(accessibility: true) { false }
-        #expect(mode == .unavailable)
+    @Test(arguments: [true, false])
+    func activeMonitorTracksPermissionWithoutAttachingAgain(accessibility: Bool) {
+        let mode = ActivationMonitor.Mode.active.connect(accessibility: accessibility) {
+            Issue.record("Tried to reinstall an active monitor")
+            return false
+        }
+        #expect(mode == (accessibility ? .active : .unavailable))
     }
 
-    @Test func leftOptionWithOnlyGenericFlagsSupportsHoldAndDoubleTap() async throws {
+    @Test(arguments: [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput])
+    func onlyTimedOutTapsRecoverAfterCleanup(_ type: CGEventType) async throws {
+        let input = try Fixture()
+        var recovered = false
+        input.input.handleDisabledTap(type) {
+            #expect(input.actions == [.dismiss])
+            recovered = true
+        }
+        #expect(input.timeouts == 0)
+        await input.drain()
+        #expect(input.timeouts == (type == .tapDisabledByTimeout ? 1 : 0))
+        #expect(recovered == (type == .tapDisabledByTimeout))
+    }
+
+    @Test func stoppedMonitorIgnoresQueuedTimeoutRecovery() async throws {
+        let input = try Fixture()
+        input.input.handleDisabledTap(.tapDisabledByTimeout) {
+            Issue.record("Stopped tap was re-enabled")
+        }
+        input.input.stop()
+        await input.drain()
+        #expect(input.actions == [.cancel])
+    }
+
+    @Test func attachmentFailureReportsOnceUntilRecoveryOrStop() throws {
+        let input = try Fixture()
+        #expect(input.input.install(accessibility: false) { false } == .unavailable)
+        #expect(input.installFailures == 0)
+        #expect(input.input.install(accessibility: true) { false } == .unavailable)
+        #expect(input.input.install(accessibility: true) { false } == .unavailable)
+        #expect(input.installFailures == 1)
+        #expect(input.input.install(accessibility: true) { true } == .active)
+        #expect(input.input.install(accessibility: true) { false } == .unavailable)
+        #expect(input.installFailures == 2)
+        input.input.stop()
+        #expect(input.installFailures == 2)
+        #expect(input.input.install(accessibility: true) { false } == .unavailable)
+        #expect(input.installFailures == 3)
+    }
+
+    @Test(arguments: [false, true])
+    func genericOptionFlagsRespectThePhysicalSide(doubleTap: Bool) async throws {
         let input = try Fixture()
         let option = CGEventFlags.maskAlternate.rawValue
         try input.flag(kVK_RightOption, option, at: 0)
         try input.flag(kVK_RightOption, 0, at: 0.1)
-        try input.flag(kVK_Option, option, at: 1)
-        try input.flag(kVK_Option, 0, at: 1.6)
-        try input.flag(kVK_Option, option, at: 2)
-        try input.flag(kVK_Option, 0, at: 2.05)
-        try input.flag(kVK_Option, option, at: 2.15)
-        try input.flag(kVK_Option, 0, at: 2.2)
+        let times = doubleTap ? [1.0, 1.05, 1.15, 1.2] : [1.0, 1.6]
+        for (index, time) in times.enumerated() {
+            try input.flag(kVK_Option, index.isMultiple(of: 2) ? option : 0, at: time)
+        }
         await input.drain()
-        #expect(input.actions == [.arm, .hold, .finish, .arm, .handsFree])
+        #expect(input.actions == (doubleTap ? [.arm, .handsFree] : [.arm, .hold, .finish]))
     }
 
-    @Test func recordedModifiersActivateOnHoldAndDoubleTap() async throws {
-        func check(_ binding: ActivationBinding, _ code: Int, _ flag: CGEventFlags) async throws {
-            let input = try Fixture()
-            input.settings.binding = binding
-            for (time, pressed) in [
-                (0.0, true), (0.5, false), (1.0, true), (1.1, false),
-                (1.2, true), (1.3, false)
-            ] {
-                let consumed = try input.key(code, .flagsChanged, pressed ? flag : [], at: time)
-                #expect(consumed == (binding == .function))
-            }
-            await input.drain()
-            #expect(input.actions == [.arm, .hold, .finish, .arm, .handsFree])
+    struct ModifierKey {
+        let binding: ActivationBinding
+        let code: Int
+        let flag: CGEventFlags
+    }
+
+    @Test(
+        arguments: [
+            ModifierKey(binding: .function, code: kVK_Function, flag: .maskSecondaryFn),
+            ModifierKey(binding: .leftCommand, code: kVK_Command, flag: .maskCommand),
+            ModifierKey(binding: .rightCommand, code: kVK_RightCommand, flag: .maskCommand),
+            ModifierKey(binding: .leftControl, code: kVK_Control, flag: .maskControl),
+            ModifierKey(binding: .rightControl, code: kVK_RightControl, flag: .maskControl)
+        ], [false, true])
+    func recordedModifierActivates(_ key: ModifierKey, doubleTap: Bool) async throws {
+        let input = try Fixture()
+        input.settings.binding = key.binding
+        let times = doubleTap ? [0.0, 0.1, 0.2, 0.3] : [0.0, 0.5]
+        for (index, time) in times.enumerated() {
+            let consumed = try input.key(
+                key.code, .flagsChanged, index.isMultiple(of: 2) ? key.flag : [], at: time)
+            #expect(consumed == (key.binding == .function))
         }
-        try await check(.function, kVK_Function, .maskSecondaryFn)
-        try await check(.leftCommand, kVK_Command, .maskCommand)
-        try await check(.rightCommand, kVK_RightCommand, .maskCommand)
-        try await check(.leftControl, kVK_Control, .maskControl)
-        try await check(.rightControl, kVK_RightControl, .maskControl)
+        await input.drain()
+        #expect(input.actions == (doubleTap ? [.arm, .handsFree] : [.arm, .hold, .finish]))
     }
 
     @Test func commandChordPassesThroughAndCancelsDictation() async throws {
@@ -177,14 +226,25 @@ struct ActivationMonitorTests {
         #expect(input.actions.contains(.handsFree))
     }
 
-    @Test func escapeDismissesOnlyTheVisiblePanel() async throws {
+}
+
+extension ActivationMonitorTests {
+    enum EscapeContext: CaseIterable { case hidden, capturingShortcut, commandChord }
+
+    @Test(arguments: EscapeContext.allCases)
+    func escapePassesThrough(_ context: EscapeContext) async throws {
         let input = try Fixture()
-        #expect(try !input.key(kVK_Escape, .keyDown, [], at: 0))
+        input.panelVisible = context != .hidden
+        input.settings.recordingBinding = context == .capturingShortcut
+        let flags: CGEventFlags = context == .commandChord ? .maskCommand : []
+        #expect(try !input.key(kVK_Escape, .keyDown, flags, at: 0))
+        await input.drain()
+        #expect(input.actions.isEmpty)
+    }
+
+    @Test func capturedEscapeConsumesRepeatsAndReleaseAfterPanelCloses() async throws {
+        let input = try Fixture()
         input.panelVisible = true
-        #expect(try !input.key(kVK_Escape, .keyDown, .maskCommand, at: 1))
-        input.settings.recordingBinding = true
-        #expect(try !input.key(kVK_Escape, .keyDown, [], at: 2))
-        input.settings.recordingBinding = false
         #expect(
             try input.key(kVK_Escape, .keyDown, [], at: 3))
         input.panelVisible = false
@@ -237,9 +297,13 @@ private final class Fixture {
     var actions: [ActivationGesture.Action] = []
     var panelVisible = false
     var secure = false
+    var timeouts = 0
+    var installFailures = 0
     lazy var input = ActivationMonitor(
         settings: settings, secureInput: { [weak self] in self?.secure ?? true },
         canDismiss: { [weak self] in self?.panelVisible == true },
+        onTimeout: { [weak self] in self?.timeouts += 1 },
+        onInstallFailure: { [weak self] in self?.installFailures += 1 },
         onAction: { [weak self] in self?.actions.append($0) })
 
     init() throws {

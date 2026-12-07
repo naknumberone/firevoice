@@ -2,6 +2,18 @@ import Foundation
 
 /// Mono signed 16-bit PCM, the format delivered by MicrophoneInput.
 actor WaveRecording {
+    private static let headerBytes = 44
+    private static let bytesPerSample = MemoryLayout<Int16>.size
+
+    static func fileBytes(forSampleCount count: Int) -> Int {
+        headerBytes + count * bytesPerSample
+    }
+
+    static func pcmCapacity(forFileBytes limit: Int) -> Int {
+        let payload = max(limit, headerBytes) - headerBytes
+        return payload - payload % bytesPerSample
+    }
+
     nonisolated let url: URL
     private let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     nonisolated var updates: AsyncStream<Void> { changes.stream }
@@ -17,11 +29,12 @@ actor WaveRecording {
         let manager = FileManager.default
         guard
             manager.createFile(
-                atPath: url.path, contents: Data(count: 44), attributes: [.posixPermissions: 0o600])
+                atPath: url.path, contents: Data(count: Self.headerBytes),
+                attributes: [.posixPermissions: 0o600])
         else { throw CocoaError(.fileWriteUnknown) }
         do {
             file = try FileHandle(forUpdating: url)
-            try file.seek(toOffset: 44)
+            try file.seek(toOffset: UInt64(Self.headerBytes))
         } catch {
             try? manager.removeItem(at: url)
             throw error
@@ -34,11 +47,15 @@ actor WaveRecording {
     }
 
     func append(_ pcm: Data) throws {
-        guard pcm.count.isMultiple(of: 2), pcm.count <= Int(UInt32.max - 36 - byteCount) else {
-            throw DictationError(
-                "The recording exceeds the WAV format limit or contains incomplete audio.")
+        guard pcm.count.isMultiple(of: Self.bytesPerSample),
+            pcm.count <= Int(UInt32.max - 36 - byteCount)
+        else {
+            throw SourcedFailure(
+                "Audio recording",
+                DictationError(
+                    "The recording exceeds the WAV format limit or contains incomplete audio."))
         }
-        try file.write(contentsOf: pcm)
+        try SourcedFailure.tracking("Audio recording") { try file.write(contentsOf: pcm) }
         byteCount += UInt32(pcm.count)
         changes.continuation.yield(())
     }
@@ -54,23 +71,27 @@ actor WaveRecording {
         append(UInt16(1))
         append(UInt16(1))
         append(sampleRate)
-        append(sampleRate * 2)
-        append(UInt16(2))
+        append(sampleRate * UInt32(Self.bytesPerSample))
+        append(UInt16(Self.bytesPerSample))
         append(UInt16(16))
         header.append(contentsOf: "data".utf8)
         append(byteCount)
-        try file.seek(toOffset: 0)
-        try file.write(contentsOf: header)
+        try SourcedFailure.tracking("Audio recording") {
+            try file.seek(toOffset: 0)
+            try file.write(contentsOf: header)
+        }
         changes.continuation.finish()
         return byteCount > 0
     }
 
     func readPCM() throws -> Data? {
-        if reader == nil {
-            let handle = try FileHandle(forReadingFrom: url)
-            try handle.seek(toOffset: 44)
-            reader = handle
+        try SourcedFailure.tracking("Audio recording") {
+            if reader == nil {
+                let handle = try FileHandle(forReadingFrom: url)
+                try handle.seek(toOffset: UInt64(Self.headerBytes))
+                reader = handle
+            }
+            return try reader?.read(upToCount: 32 * 1024)
         }
-        return try reader?.read(upToCount: 32 * 1024)
     }
 }

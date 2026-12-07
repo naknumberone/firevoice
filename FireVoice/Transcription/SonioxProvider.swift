@@ -2,29 +2,33 @@ import Foundation
 
 struct SonioxProvider: TranscriptionProvider {
     let id = "soniox"
-    let name = "Soniox"
+    let name: StaticString = "Soniox"
     let sampleRate = 16000.0
+    var maxRecordingBytes: Int? {
+        WaveRecording.fileBytes(forSampleCount: Int(sampleRate) * 300 * 60)
+    }
 
-    var readKey: @Sendable (String) async throws -> String = {
-        try await ProviderKey.shared.read(for: $0)
+    var socket: (URLRequest) -> any TranscriptionWebSocket = {
+        URLSession.shared.webSocketTask(with: $0)
     }
     var http = TranscriptionHTTP.shared
+    var cleanup = SonioxCleanup(directory: nil, report: { _, _ in })
 
-    func apiKey() async throws -> String {
-        let key = try await readKey(id)
-        try Task.checkCancellation()
-        guard !key.isEmpty else { throw DictationError("Add your API key in Dictation settings.") }
-        return key
+    var waitToPoll: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    func resumePendingCleanup(key: @Sendable () async throws -> String) async {
+        await cleanup.resume(key: key, http: http)
     }
 
-    func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
-        let key = try await apiKey()
+    func start(
+        key: String, options: TranscriptionOptions
+    ) async throws -> any TranscriptionSession {
         guard let url = URL(string: "wss://stt-rt.soniox.com/transcribe-websocket") else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url)
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-        let socket = URLSession.shared.webSocketTask(with: request)
+        let socket = socket(request)
         let config: [String: Any] = [
             "model": "stt-rt-v6", "audio_format": "pcm_s16le", "sample_rate": Int(sampleRate),
             "num_channels": 1, "language_hints": options.languages,
@@ -44,7 +48,7 @@ struct SonioxProvider: TranscriptionProvider {
             }
             return SonioxSession(socket: socket)
         } catch {
-            socket.cancel()
+            socket.cancel(with: .goingAway, reason: nil)
             throw error
         }
     }
@@ -52,12 +56,12 @@ struct SonioxProvider: TranscriptionProvider {
 
 @MainActor
 private final class SonioxSession: TranscriptionSession {
-    let socket: URLSessionWebSocketTask
+    let socket: any TranscriptionWebSocket
     let events: AsyncThrowingStream<TranscriptEvent, Error>
     private let continuation: AsyncThrowingStream<TranscriptEvent, Error>.Continuation
     private var reading: Task<Void, Never>?
 
-    init(socket: URLSessionWebSocketTask) {
+    init(socket: any TranscriptionWebSocket) {
         self.socket = socket
         (events, continuation) = AsyncThrowingStream.makeStream(
             bufferingPolicy: .bufferingNewest(1))
@@ -119,7 +123,9 @@ struct SonioxTranscript {
     mutating func consume(_ data: Data) throws -> TranscriptEvent? {
         let reply = try decoder.decode(Reply.self, from: data)
         if let code = reply.errorCode {
-            throw DictationError(reply.errorMessage ?? "Transcription error (\(code)).")
+            throw DictationError(
+                reply.errorMessage ?? "Transcription error (\(code)).",
+                historyMessage: "Soniox returned error \(code).")
         }
         var draft = ""
         for token in reply.tokens ?? [] where token.text != "<fin>" && token.text != "<end>" {

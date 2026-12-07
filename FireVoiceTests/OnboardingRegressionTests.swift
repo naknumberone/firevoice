@@ -22,7 +22,8 @@ struct OnboardingRegressionTests {
         withExtendedLifetime(token) { #expect(steps == [.welcome, .keychain]) }
     }
 
-    @Test func returningToSettingsKeepsTheKeyReadWithOneTimeConsent() async throws {
+    @Test(arguments: [false, true])
+    func refreshRevalidatesOneTimeConsent(keyRemoved: Bool) async throws {
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
         let count = OSAllocatedUnfairLock(initialState: 0)
         let stamp = KeychainRevision(id: Data([1]), modified: Date(), rules: [])
@@ -44,32 +45,34 @@ struct OnboardingRegressionTests {
         }
         flow.begin()
         await flow.accessKeychain()
-        for _ in 0..<3 {
-            let previous = inspections.withLock { $0 }
+        defer { controller.shutdown() }
+        if keyRemoved {
+            version.withLock { $0 = nil }
             flow.refresh()
-            await wait { inspections.withLock { $0 > previous } }
-            await Task.yield()
+            try await waitFor { flow.step == .keychain }
+            #expect(!controller.inputAvailable)
+            #expect(throws: NSError.self) { try keys.read(for: controller.settings.providerID) }
+        } else {
+            // A second completed metadata probe proves the previous refresh preserved the grant.
+            for _ in 0..<2 {
+                let previous = inspections.withLock { $0 }
+                flow.refresh()
+                try await waitFor { inspections.withLock { $0 > previous } }
+            }
+            #expect(count.withLock { $0 } == 1)
+            #expect(try keys.read(for: controller.settings.providerID) == "fixture")
+            #expect(flow.step == nil && controller.inputAvailable)
         }
-        #expect(count.withLock { $0 } == 1)
-        #expect(try await keys.read(for: controller.settings.providerID) == "fixture")
-        #expect(flow.step == nil)
-        #expect(controller.inputAvailable)
-        version.withLock { $0 = nil }
-        flow.refresh()
-        await wait { flow.step == .keychain }
-        #expect(!controller.inputAvailable)
-        await #expect(throws: NSError.self) {
-            try await keys.read(for: controller.settings.providerID)
-        }
-        controller.shutdown()
     }
 
     @Test func eachGrantHoldsTheOutgoingPageThenAdvancesExactlyOnce() async throws {
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
         var status = PermissionStatus(microphone: .notDetermined, accessibility: false)
         let controller = DictationController(settings: VoiceSettings(defaults: defaults))
+        let timer = ManualClock()
         let flow = OnboardingFlow(
-            controller: controller, defaults: defaults, keys: TestKeychain().makeStore()
+            controller: controller, defaults: defaults, keys: TestKeychain().makeStore(),
+            clock: timer.clock
         ) { status }
         var frames: [OnboardingPageState] = []
         let token = flow.$page.sink { frames.append($0) }
@@ -77,17 +80,24 @@ struct OnboardingRegressionTests {
             token.cancel()
             controller.shutdown()
         }
+        func advanceConfirmation(to step: OnboardingStep?) async throws {
+            try await waitFor { timer.sleeperCount == 1 }
+            timer.advance(by: .milliseconds(519))
+            try #require(timer.sleeperCount == 1 && flow.page.confirmed)
+            timer.advance(by: .milliseconds(1))
+            try await waitFor { flow.page == OnboardingPageState(step: step) }
+        }
         flow.begin()
         status.microphone = .authorized
         flow.refresh()
         flow.refresh()
-        await wait { flow.page.step == .accessibility }
+        try await advanceConfirmation(to: .accessibility)
         status.accessibility = true
         flow.refresh()
         flow.refresh()
-        await wait { flow.page.step == .keychain }
+        try await advanceConfirmation(to: .keychain)
         await flow.accessKeychain()
-        await wait { flow.page.step == nil }
+        try await advanceConfirmation(to: nil)
         #expect(
             frames == [
                 .init(step: .welcome), .init(step: .microphone),
@@ -111,23 +121,26 @@ struct OnboardingRegressionTests {
         try await keys.prepare(for: "soniox", allowInteraction: true).get()
         granted.withLock { $0 = false }
         await #expect(throws: NSError.self) { try await keys.revalidate(for: "soniox").get() }
-        await #expect(throws: NSError.self) { try await keys.read(for: "soniox") }
+        #expect(throws: NSError.self) { try keys.read(for: "soniox") }
     }
 
     @Test func revokingPermissionDuringConfirmationCancelsThePendingSlide() async throws {
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
         var status = PermissionStatus(microphone: .notDetermined, accessibility: false)
+        let timer = ManualClock()
         let flow = OnboardingFlow(
             controller: DictationController(settings: VoiceSettings(defaults: defaults)),
-            defaults: defaults, keys: TestKeychain().makeStore()
+            defaults: defaults, keys: TestKeychain().makeStore(), clock: timer.clock
         ) { status }
         flow.begin()
         status.microphone = .authorized
         flow.refresh()
         #expect(flow.page == OnboardingPageState(step: .microphone, confirmed: true))
+        try await waitFor { timer.sleeperCount == 1 }
         status.microphone = .denied
         flow.refresh()
-        try await Task.sleep(for: .milliseconds(650))
+        timer.advance(by: .seconds(1))
+        try await waitFor { timer.sleeperCount == 0 }
         #expect(flow.page == OnboardingPageState(step: .microphone))
         #expect(flow.step == .microphone)
     }

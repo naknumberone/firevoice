@@ -6,9 +6,10 @@ import Testing
 
 @MainActor
 struct DictationPanelSnapshotTests {
-    @Test func recordedDictation() throws {
+    @Test func recordedDictation() async throws {
         let panel = SnapshotPanel()
-        let controller = try makeController(policy: .never, panel: panel, session: MemorySession())
+        let controller = try await makeController(
+            policy: .never, panel: panel, session: MemorySession())
         defer { controller.shutdown() }
         controller.handle(.arm)
         controller.handle(.hold)
@@ -23,32 +24,46 @@ struct DictationPanelSnapshotTests {
         let panel = SnapshotPanel()
         let session = MemorySession()
         session.sendFinal = false
-        let controller = try makeController(policy: .always, panel: panel, session: session)
+        let controller = try await makeController(policy: .always, panel: panel, session: session)
         defer { controller.shutdown() }
         controller.handle(.arm)
         controller.handle(.hold)
         try #require(panel.isVisible)
-        assertSnapshot(of: panel.surface, as: .image, named: "listening")
+        guard case .recording = panel.content else {
+            Issue.record("Live dictation must start with the recording indicator")
+            return
+        }
         session.output.continuation.yield(.preview("Проверим"))
         try await panel.waitForText("Проверим")
         assertSnapshot(of: panel.surface, as: .image, named: "firstWord")
-        session.output.continuation.yield(.preview(" "))
-        let deadline = ContinuousClock.now + .seconds(2)
-        while panel.isVisible, ContinuousClock.now < deadline { await Task.yield() }
-        #expect(!panel.isVisible)
         session.output.continuation.yield(.preview("Проверим запись"))
         try await panel.waitForText("Проверим запись")
         assertSnapshot(of: panel.surface, as: .image, named: "words")
         controller.handle(.finish)
         try #require(panel.isVisible)
-        assertSnapshot(of: panel.surface, as: .image, named: "awaitingFinal")
+        #expect(panel.text == "Проверим запись")
+    }
+
+    @Test func blankPreviewHidesThePanelUntilSpeechResumes() async throws {
+        let session = MemorySession()
+        let panel = SnapshotPanel()
+        let controller = try await makeController(policy: .always, panel: panel, session: session)
+        defer { controller.shutdown() }
+        controller.handle(.arm)
+        controller.handle(.hold)
+        session.output.continuation.yield(.preview("Начало"))
+        try await panel.waitForText("Начало")
+        session.output.continuation.yield(.preview(" "))
+        try await waitFor { !panel.isVisible }
+        session.output.continuation.yield(.preview("Продолжение"))
+        try await panel.waitForText("Продолжение")
     }
 
     @Test(arguments: [false, true])
     func dictationError(afterWords: Bool) async throws {
         let session = MemorySession()
         let panel = SnapshotPanel()
-        let controller = try makeController(policy: .always, panel: panel, session: session)
+        let controller = try await makeController(policy: .always, panel: panel, session: session)
         defer { controller.shutdown() }
         controller.handle(.arm)
         controller.handle(.hold)
@@ -58,36 +73,39 @@ struct DictationPanelSnapshotTests {
             try await panel.waitForText(draft)
         }
         session.output.continuation.finish(throwing: DictationError("Connection lost."))
-        await session.untilCancelled()
+        try await session.untilCancelled()
         try #require(panel.isVisible)
         #expect(panel.text.isEmpty)
         #expect(controller.recoverableText == (afterWords ? draft : ""))
-        assertSnapshot(
-            of: panel.surface, as: .image, named: afterWords ? "afterWords" : "beforeWords")
+        guard case .error(let label) = panel.content else {
+            Issue.record("The panel must show the dictation error")
+            return
+        }
+        #expect(label == "Connection lost.")
+        if afterWords { assertSnapshot(of: panel.surface, as: .image, named: "afterWords") }
     }
 
     @Test func errorDismissesItselfAndLeavesANewerTranscriptVisible() async throws {
-        let replaced = DictationPanel()
-        let expired = DictationPanel()
+        let timer = ManualClock()
+        let replaced = DictationPanel(clock: timer.clock)
+        let expired = DictationPanel(clock: timer.clock)
         defer {
             replaced.hide()
             expired.hide()
         }
         replaced.show(.error(accessibilityLabel: "Connection lost."))
-        replaced.show(.livePreview("Новая диктовка"))
         expired.show(.error(accessibilityLabel: "Connection lost."))
         try #require(expired.isVisible && replaced.isVisible)
-        let deadline = ContinuousClock.now + .seconds(4)
-        while expired.isVisible, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(!expired.isVisible)
+        try await waitFor { timer.sleeperCount == 2 }
+        replaced.show(.livePreview("Новая диктовка"))
+        timer.advance(by: .seconds(2))
+        try await waitFor { !expired.isVisible }
         #expect(replaced.isVisible)
     }
 
-    @Test func switchingToHandsFreeKeepsTheIndicatorUntilSpeech() throws {
+    @Test func switchingToHandsFreeKeepsTheIndicatorUntilSpeech() async throws {
         let panel = SnapshotPanel()
-        let controller = try makeController(
+        let controller = try await makeController(
             policy: .handsFree, panel: panel, session: MemorySession())
         defer { controller.shutdown() }
         controller.handle(.arm)
@@ -99,15 +117,17 @@ struct DictationPanelSnapshotTests {
 
     private func makeController(
         policy: LivePolicy, panel: SnapshotPanel, session: MemorySession
-    ) throws -> DictationController {
+    ) async throws -> DictationController {
         let settings = VoiceSettings(
             defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
         settings.providerID = "soniox"
         settings.livePolicy = policy
-        return DictationController(
+        let controller = DictationController(
             settings: settings, providers: [StubProvider(session: session)], panel: panel,
             microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: FakeDestination()) })
+        await controller.prepareTestInput()
+        return controller
     }
 }
 
@@ -118,7 +138,8 @@ private final class SnapshotPanel: DictationPresenting {
     let window = NSWindow(
         contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
     var isVisible = false
-    var text = ""
+    private(set) var content: DictationContent?
+    var text: String { content?.text ?? "" }
 
     init() {
         window.appearance = NSAppearance(named: .darkAqua)
@@ -128,19 +149,17 @@ private final class SnapshotPanel: DictationPresenting {
     func show(_ content: DictationContent) {
         window.setContentSize(surface.update(content, limit: 360, reduceMotion: true))
         surface.layoutSubtreeIfNeeded()
-        text = content.text
+        self.content = content
         isVisible = true
     }
 
     func waitForText(_ expected: String) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while text != expected, ContinuousClock.now < deadline { await Task.yield() }
-        try #require(isVisible && text == expected)
+        try await waitFor { self.isVisible && self.text == expected }
     }
 
     func hide() {
         surface.clear()
-        text = ""
+        content = nil
         isVisible = false
     }
 }

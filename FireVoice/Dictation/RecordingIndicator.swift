@@ -8,7 +8,7 @@ final class RecordingIndicator: NSView {
     private let bars = (0..<5).map { _ in CALayer() }
     private var levels = [CGFloat](repeating: 0, count: 5)
     private weak var meter: MicrophoneMeter?
-    private var observation: Task<Void, Never>?
+    private(set) var observation: Task<Void, Never>?
     private var reduceMotion = false
 
     override init(frame: NSRect) {

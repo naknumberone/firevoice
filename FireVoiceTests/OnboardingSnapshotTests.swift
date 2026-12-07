@@ -6,23 +6,21 @@ import Testing
 
 @MainActor
 struct OnboardingSnapshotTests {
-    @Test func screens() {
-        for step in OnboardingStep.allCases {
-            for dark in [false, true] {
-                let view = OnboardingPage(
-                    step: step, microphone: .notDetermined, busy: false,
-                    message: nil, reduceMotion: true, perform: {}, refresh: {}
-                )
-                .environment(\.colorScheme, dark ? .dark : .light)
-                .frame(width: 840, height: 570)
-                let host = NSHostingView(rootView: view)
-                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                host.frame.size = NSSize(width: 840, height: 570)
-                host.layoutSubtreeIfNeeded()
-                assertSnapshot(
-                    of: host, as: .image, named: step.rawValue + (dark ? "-dark" : "-light"))
-            }
-        }
+    @Test(arguments: OnboardingStep.allCases, [false, true])
+    func screens(step: OnboardingStep, dark: Bool) {
+        let view = OnboardingPage(
+            step: step, microphone: .notDetermined, busy: false,
+            message: nil, reduceMotion: true, perform: {}, refresh: {}
+        )
+        .environment(\.colorScheme, dark ? .dark : .light)
+        .frame(width: 840, height: 570)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame.size = NSSize(width: 840, height: 570)
+        host.layoutSubtreeIfNeeded()
+        assertSnapshot(
+            of: host, as: .image, named: step.rawValue + (dark ? "-dark" : "-light"),
+            testName: "screens")
     }
 
     @Test func grantConfirmationKeepsTheIllustrationAndTextInPlace() throws {

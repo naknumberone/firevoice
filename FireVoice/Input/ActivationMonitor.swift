@@ -27,18 +27,25 @@ final class ActivationMonitor {
     private let secureInput: () -> Bool
     private var protectedInput = false
     private let canDismiss: () -> Bool
+    private let onTimeout: () -> Void
+    private let onInstallFailure: () -> Void
+    private var reportedInstallFailure = false
     private let onAction: (ActivationGesture.Action) -> Void
 
     init(
         settings: VoiceSettings, trace: DictationTrace = .standard,
         secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
         canDismiss: @escaping () -> Bool,
+        onTimeout: @escaping () -> Void = {},
+        onInstallFailure: @escaping () -> Void = {},
         onAction: @escaping (ActivationGesture.Action) -> Void
     ) {
         self.secureInput = secureInput
         self.trace = trace
         self.settings = settings
         self.canDismiss = canDismiss
+        self.onTimeout = onTimeout
+        self.onInstallFailure = onInstallFailure
         self.onAction = onAction
     }
 
@@ -50,10 +57,22 @@ final class ActivationMonitor {
     }
 
     func install() -> Mode {
+        install(accessibility: AXIsProcessTrusted(), attach: attach)
+    }
+
+    func install(accessibility: Bool, attach: () -> Bool) -> Mode {
         let previous = mode
-        let next = previous.connect(accessibility: AXIsProcessTrusted(), attach: attach)
+        let next = previous.connect(accessibility: accessibility, attach: attach)
         if next == .unavailable, tap != nil { stop() }
-        if previous != next { trace.record("shortcut.mode=\(next)") }
+        let failed = accessibility && next == .unavailable
+        if failed, !reportedInstallFailure {
+            trace.record("shortcut.installFailed")
+            onInstallFailure()
+        }
+        reportedInstallFailure = failed
+        if previous != next {
+            trace.record(next == .active ? "shortcut.active" : "shortcut.unavailable")
+        }
         return next
     }
 
@@ -94,6 +113,7 @@ final class ActivationMonitor {
 
     func stop() {
         reset()
+        reportedInstallFailure = false
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
         tap = nil
@@ -113,12 +133,17 @@ final class ActivationMonitor {
         hiddenKeys.removeAll()
     }
 
+}
+
+extension ActivationMonitor {
     func consume(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            trace.record(
-                type == .tapDisabledByTimeout ? "shortcut.timeout" : "shortcut.disabledByUser")
-            clearGesture()
-            enqueue([.dismiss])
+            handleDisabledTap(type) { [weak self] in
+                guard let tap = self?.tap, CFMachPortIsValid(tap), AXIsProcessTrusted() else {
+                    return
+                }
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
             return false
         }
         guard acceptsInput() else { return false }
@@ -155,6 +180,19 @@ final class ActivationMonitor {
             process(.chord, at: Double(event.timestamp) / 1e9)
         }
         return false
+    }
+
+    func handleDisabledTap(_ type: CGEventType, reenable: @escaping () -> Void) {
+        trace.record(type == .tapDisabledByTimeout ? "shortcut.timeout" : "shortcut.disabledByUser")
+        clearGesture()
+        let epoch = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, generation == epoch else { return }
+            let timedOut = type == .tapDisabledByTimeout
+            if timedOut { onTimeout() }
+            onAction(.dismiss)
+            if timedOut, generation == epoch { reenable() }
+        }
     }
 
     private func acceptsInput() -> Bool {

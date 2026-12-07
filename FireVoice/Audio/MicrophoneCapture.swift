@@ -23,15 +23,10 @@ final class MicrophoneCapture: MicrophoneInput {
         }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0,
-            let target = AVAudioFormat(
-                commonFormat: .pcmFormatInt16, sampleRate: sampleRate,
-                channels: 1, interleaved: true),
-            let converter = AVAudioConverter(from: format, to: target)
-        else { throw DictationError("No compatible microphone is available.") }
         let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream(
             bufferingPolicy: .bufferingOldest(192))
-        let encoder = PCMEncoder(converter: converter, output: continuation, meter: meter)
+        let encoder = try PCMEncoder(
+            input: format, sampleRate: sampleRate, output: continuation, meter: meter)
         output = continuation
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
             encoder.append(buffer)
@@ -39,7 +34,9 @@ final class MicrophoneCapture: MicrophoneInput {
         interruption = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { _ in
-            continuation.finish(throwing: DictationError("The microphone configuration changed."))
+            continuation.finish(
+                throwing: SourcedFailure(
+                    "Microphone", DictationError("The microphone configuration changed.")))
         }
         do {
             try engine.start()
@@ -63,7 +60,7 @@ final class MicrophoneCapture: MicrophoneInput {
 }
 
 // One converter per tap. Only the serial audio callback calls append.
-private final class PCMEncoder: @unchecked Sendable {
+final class PCMEncoder: @unchecked Sendable {
     let converter: AVAudioConverter
     let output: AsyncThrowingStream<Data, Error>.Continuation
 
@@ -72,9 +69,15 @@ private final class PCMEncoder: @unchecked Sendable {
     private var sumOfSquares = 0.0
 
     init(
-        converter: AVAudioConverter, output: AsyncThrowingStream<Data, Error>.Continuation,
-        meter: MicrophoneMeter
-    ) {
+        input: AVAudioFormat, sampleRate: Double,
+        output: AsyncThrowingStream<Data, Error>.Continuation, meter: MicrophoneMeter
+    ) throws {
+        guard input.channelCount > 0, input.sampleRate > 0,
+            let target = AVAudioFormat(
+                commonFormat: .pcmFormatInt16, sampleRate: sampleRate,
+                channels: 1, interleaved: true),
+            let converter = AVAudioConverter(from: input, to: target)
+        else { throw DictationError("No compatible microphone is available.") }
         self.meter = meter
         self.converter = converter
         self.output = output
@@ -86,7 +89,8 @@ private final class PCMEncoder: @unchecked Sendable {
         let ratio = target.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 32
         guard let result = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else {
-            output.finish(throwing: DictationError("Audio conversion failed."))
+            output.finish(
+                throwing: SourcedFailure("Microphone", DictationError("Audio conversion failed.")))
             return
         }
         var supplied = false
@@ -101,7 +105,9 @@ private final class PCMEncoder: @unchecked Sendable {
             return buffer
         }
         if status == .error {
-            output.finish(throwing: error ?? DictationError("Audio conversion failed.") as NSError)
+            let cause: Error =
+                error.map { $0 as Error } ?? DictationError("Audio conversion failed.")
+            output.finish(throwing: SourcedFailure("Microphone", cause))
             return
         }
         let count = Int(result.frameLength)
@@ -117,7 +123,9 @@ private final class PCMEncoder: @unchecked Sendable {
             sumOfSquares = 0
         }
         if case .dropped = output.yield(Data(bytes: samples, count: count * 2)) {
-            output.finish(throwing: DictationError("The audio connection could not keep up."))
+            output.finish(
+                throwing: SourcedFailure(
+                    "Microphone", DictationError("The audio connection could not keep up.")))
         }
     }
 }

@@ -31,6 +31,19 @@ enum KeychainItem {
         return try operation()
     }
 
+    static func exists(for provider: String, in keychain: SecKeychain? = nil) throws -> Bool {
+        try withoutInteraction {
+            var request = query(provider)
+            if let keychain { request[kSecMatchSearchList as String] = [keychain] }
+            request[kSecReturnRef as String] = true
+            var reference: CFTypeRef?
+            let status = SecItemCopyMatching(request as CFDictionary, &reference)
+            if status == errSecItemNotFound { return false }
+            try check(status)
+            return true
+        }
+    }
+
     // Existing credentials live in the file-based login keychain. Serialize these
     // synchronous calls on ProviderKey and restore the previous UI policy before returning.
     static func readSilently(

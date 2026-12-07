@@ -4,8 +4,15 @@ struct SettingsView: View {
     private enum Page: String, CaseIterable {
         case dictionary = "Dictionary"
         case dictation = "Dictation"
+        case errors = "Errors"
 
-        var symbol: String { self == .dictionary ? "text.book.closed" : "waveform" }
+        var symbol: String {
+            switch self {
+            case .dictionary: "text.book.closed"
+            case .dictation: "waveform"
+            case .errors: "exclamationmark.triangle"
+            }
+        }
     }
 
     @ObservedObject var settings: VoiceSettings
@@ -49,6 +56,7 @@ struct SettingsView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings.\(item.rawValue)")
                         .accessibilityAddTraits(page == item ? .isSelected : [])
                     }
                 }
@@ -57,8 +65,12 @@ struct SettingsView: View {
             .padding(.horizontal, 12).padding(.top, 23).frame(width: 172)
             Group {
                 switch page {
-                case .dictionary: DictionaryView(settings: settings)
+                case .dictionary:
+                    DictionaryView(
+                        settings: settings,
+                        termIssue: { controller.selectedProvider?.termIssue(for: $0)?.description })
                 case .dictation: dictation
+                case .errors: ErrorsView(history: controller.errors)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -82,9 +94,10 @@ struct SettingsView: View {
                             Spacer()
                             Picker("Provider", selection: $settings.providerID) {
                                 ForEach(controller.providers, id: \.id) { provider in
-                                    Text(provider.name).tag(provider.id)
+                                    Text(provider.name.description).tag(provider.id)
                                 }
                             }.labelsHidden().fixedSize()
+                                .accessibilityIdentifier("dictation.provider")
                         }.padding(14)
                         Divider()
                         HStack {
@@ -139,6 +152,7 @@ struct ProviderCredentials: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SecureField("Enter or replace API key", text: $key)
+                .accessibilityIdentifier("credentials.\(providerID)")
                 .textFieldStyle(.roundedBorder)
                 .disabled(saving)
             HStack {
@@ -151,6 +165,7 @@ struct ProviderCredentials: View {
                         Button("Remove Key", role: .destructive) { persist("") }
                     }
                 Button("Save Key") { persist(key) }
+                    .accessibilityIdentifier("credentials.save")
                     .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.disabled(saving)
         }

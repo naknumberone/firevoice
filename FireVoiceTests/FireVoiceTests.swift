@@ -5,13 +5,18 @@ import Testing
 @testable import FireVoice
 
 struct FireVoiceTests {
-    @Test func optionalAccessibilityAttributesDistinguishAbsenceFromAnUnreadableTarget() {
-        for status in [AXError.cannotComplete, .invalidUIElement, .apiDisabled] {
-            #expect(AXTextAttribute(status: status, value: nil) == nil)
-        }
-        for status in [AXError.attributeUnsupported, .noValue] {
-            #expect(AXTextAttribute(status: status, value: nil) == .absent)
-        }
+    @Test(arguments: [
+        (AXError.cannotComplete, nil as AXTextAttribute?),
+        (.invalidUIElement, nil), (.apiDisabled, nil), (.attributeUnsupported, .absent),
+        (.noValue, .absent)
+    ])
+    func optionalAccessibilityAttributesDistinguishAbsenceFromAnUnreadableTarget(
+        status: AXError, expected: AXTextAttribute?
+    ) {
+        #expect(AXTextAttribute(status: status, value: nil) == expected)
+    }
+
+    @Test func successfulAccessibilityReadRequiresAStringValue() {
         #expect(AXTextAttribute(status: .success, value: kCFBooleanFalse) == nil)
         #expect(AXTextAttribute(status: .success, value: nil) == nil)
         #expect(

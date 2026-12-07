@@ -42,6 +42,32 @@ final class VoiceSettings: ObservableObject {
         livePolicy =
             defaults.string(forKey: "livePolicy").flatMap(LivePolicy.init(rawValue:)) ?? .never
         providerID = defaults.string(forKey: "providerID") ?? "openai"
+        // Saved settings without an onboarding marker predate the change of defaults.
+        if defaults.object(forKey: "firstLaunchOnboarding.v1") == nil,
+            ["activationKey", "dictionary", "providerID", "livePolicy"].contains(where: {
+                defaults.object(forKey: $0) != nil
+            })
+        {
+            persistMissingDefaults(legacy: true)
+        }
+    }
+
+    func resolveTranscriptionDefaults(using keys: ProviderKey) async throws {
+        guard
+            defaults.object(forKey: "providerID") == nil
+                || defaults.object(forKey: "livePolicy") == nil
+        else { return }
+        // The two releases share an onboarding marker and did not store their implicit selections.
+        // A Soniox-only credential is evidence for the older route. Both or neither is ambiguous.
+        let legacy = try await keys.hasOnlySonioxCredential()
+        persistMissingDefaults(legacy: legacy)
+    }
+
+    private func persistMissingDefaults(legacy: Bool) {
+        if defaults.object(forKey: "providerID") == nil {
+            providerID = legacy ? "soniox" : "openai"
+        }
+        if defaults.object(forKey: "livePolicy") == nil { livePolicy = legacy ? .always : .never }
     }
 
     func canSave(_ value: String, replacing original: String?) -> Bool {

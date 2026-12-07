@@ -1,15 +1,6 @@
 import Foundation
 
-protocol OpenAIWebSocket: Sendable {
-    func resume()
-    func send(_ message: URLSessionWebSocketTask.Message) async throws
-    func receive() async throws -> URLSessionWebSocketTask.Message
-    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
-}
-
-extension URLSessionWebSocketTask: OpenAIWebSocket {}
-
-extension OpenAIWebSocket {
+extension TranscriptionWebSocket {
     fileprivate func nextEvent() async throws -> OpenAIEvent {
         switch try await receive() {
         case .data(let data): return try OpenAIEvent.decode(data)
@@ -21,31 +12,23 @@ extension OpenAIWebSocket {
 
 struct OpenAIProvider: TranscriptionProvider {
     let id = "openai"
-    let name = "OpenAI"
+    let name: StaticString = "OpenAI"
     let sampleRate = Double(OpenAIRealtime.sampleRate)
-    var readKey: @Sendable (String) async throws -> String = {
-        try await ProviderKey.shared.read(for: $0)
+    let maxRecordingBytes: Int? = 25_000_000
+
+    func termIssue(for term: String) -> StaticString? { OpenAIRealtime.termIssue(for: term) }
+
+    var socket: (URLRequest) -> any TranscriptionWebSocket = {
+        URLSession.shared.webSocketTask(with: $0)
     }
-    var socket: (URLRequest) -> any OpenAIWebSocket = { URLSession.shared.webSocketTask(with: $0) }
 
     var http = TranscriptionHTTP.shared
 
-    private func apiKey() async throws -> String {
-        let key = try await readKey(id)
-        try Task.checkCancellation()
-        guard !key.isEmpty else {
-            throw DictationError("Add your OpenAI API key in Dictation settings.")
-        }
-        return key
-    }
-
-    func transcribe(file: URL, options: TranscriptionOptions) async throws -> String {
-        try options.validateOpenAIKeywords()
+    func transcribe(file: URL, key: String, options: TranscriptionOptions) async throws -> String {
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        if let size, size > 25_000_000 {
+        if let size, let maxRecordingBytes, size > maxRecordingBytes {
             throw DictationError("The recording exceeds OpenAI’s 25 MB file limit.")
         }
-        let key = try await apiKey()
         let request = try TranscriptionHTTP.request(
             "https://api.openai.com/v1/audio/transcriptions", key: key, method: "POST")
         let fields =
@@ -55,9 +38,10 @@ struct OpenAIProvider: TranscriptionProvider {
         return try JSONDecoder().decode(RecordedTranscript.self, from: data).text
     }
 
-    func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
+    func start(
+        key: String, options: TranscriptionOptions
+    ) async throws -> any TranscriptionSession {
         let config = try OpenAIRealtime.configuration(options)
-        let key = try await apiKey()
         guard let url = URL(string: "wss://api.openai.com/v1/realtime?intent=transcription") else {
             throw URLError(.badURL)
         }
@@ -85,14 +69,14 @@ struct OpenAIProvider: TranscriptionProvider {
 
 @MainActor
 private final class OpenAISession: TranscriptionSession {
-    private let connection: any OpenAIWebSocket
+    private let connection: any TranscriptionWebSocket
     let events: AsyncThrowingStream<TranscriptEvent, Error>
     private let output: AsyncThrowingStream<TranscriptEvent, Error>.Continuation
     private var reading: Task<Void, Never>?
     private var hasAudio = false
     private var ended = false
 
-    init(_ connection: any OpenAIWebSocket) {
+    init(_ connection: any TranscriptionWebSocket) {
         self.connection = connection
         (events, output) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         reading = Task { await receive() }

@@ -7,7 +7,9 @@ struct FireVoiceApp: App {
 
     var body: some Scene {
         Window("Fire Voice", id: "main") {
-            FirstLaunchContent(flow: delegate.flow, controller: delegate.controller)
+            if !VoiceAppDelegate.isTestHost {
+                FirstLaunchContent(flow: delegate.flow, controller: delegate.controller)
+            }
         }.defaultSize(width: 840, height: 570)
 
         MenuBarExtra("Fire Voice", systemImage: "waveform") {
@@ -31,15 +33,16 @@ struct FireVoiceApp: App {
 
 @MainActor
 final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
-    let controller = DictationController()
+    static let isTestHost =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    lazy var controller = DictationController(
+        errors: .production(), cleanupDirectory: SonioxCleanup.defaultDirectory)
     lazy var flow = OnboardingFlow(controller: controller)
     private var launched = false
     private var returningFromKeyPrompt = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
-            return
-        }
+        guard !Self.isTestHost else { return }
         let current = NSRunningApplication.current
         if let id = current.bundleIdentifier,
             let existing = NSRunningApplication.runningApplications(withBundleIdentifier: id)
@@ -48,13 +51,13 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
                         && !$0.isTerminated
                 })
         {
-            controller.trace.record("app.duplicate")
+            DictationTrace.app.record("app.duplicate", level: .info)
             existing.activate(options: [])
             NSApp.terminate(nil)
             return
         }
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.15)
-        controller.trace.record("app.launch")
+        DictationTrace.app.record("app.launch", level: .default)
         launched = true
         flow.refresh()
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -85,9 +88,9 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) {
+        guard !Self.isTestHost else { return }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         controller.shutdown()
-        controller.trace.record("app.quit")
-        controller.trace.log?.flush()
+        DictationTrace.app.record("app.quit", level: .info)
     }
 }

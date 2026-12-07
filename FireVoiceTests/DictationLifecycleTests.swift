@@ -12,7 +12,7 @@ struct DictationLifecycleTests {
         let field = FakeDestination()
         field.state = FieldState(value: "Use old", range: NSRange(location: 4, length: 3))
         let socket = FixtureSocket()
-        let openAI = OpenAIProvider(readKey: { _ in "test" }, socket: { _ in socket })
+        let openAI = OpenAIProvider(socket: { _ in socket })
         let soniox = MemorySession()
         let openAIMicrophone = StubMicrophone {}
         let sonioxMicrophone = StubMicrophone {}
@@ -24,7 +24,7 @@ struct DictationLifecycleTests {
 
         let backend = TestKeychain()
         controller.startInput(keys: backend.makeStore())
-        await wait { controller.inputAvailable }
+        try await waitFor { controller.inputAvailable }
 
         controller.handle(.arm)
         #expect(openAIMicrophone.sampleRate == 24_000)
@@ -34,10 +34,10 @@ struct DictationLifecycleTests {
         #expect(backend.state.withLock { $0.reads["soniox"] } == nil)
         #expect(controller.inputAvailable)
         controller.handle(.finish)
-        await wait { field.state?.value == "Use SwiftUI" }
+        try await waitFor { field.state?.value == "Use SwiftUI" }
         #expect(field.state?.value == "Use SwiftUI")
         #expect(field.writes == 1)
-        await wait {
+        try await waitFor {
             controller.inputAvailable && backend.state.withLock { $0.reads["soniox"] == 1 }
         }
 
@@ -45,8 +45,8 @@ struct DictationLifecycleTests {
         #expect(sonioxMicrophone.sampleRate == 16_000)
         controller.handle(.hold)
         controller.handle(.finish)
-        await soniox.untilCancelled()
-        await wait { controller.recoverableText == "finished" }
+        try await soniox.untilCancelled()
+        try await waitFor { controller.recoverableText == "finished" }
         #expect(controller.recoverableText == "finished")
     }
 
@@ -63,6 +63,7 @@ struct DictationLifecycleTests {
                 secure = true
                 return nil
             })
+        await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
         #expect(microphone.sampleRate == nil)
@@ -84,6 +85,7 @@ struct DictationLifecycleTests {
             microphone: { StubMicrophone { starts += 1 } }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
 
+        await controller.prepareTestInput()
         controller.handle(.arm)
         #expect(!panel.isVisible)
         controller.handle(activation)
@@ -92,6 +94,7 @@ struct DictationLifecycleTests {
             Issue.record("Expected the error indicator at activation")
             return
         }
+        #expect(controller.errors.entries.first?.source == "Text insertion")
         controller.handle(.finish)
         #expect(starts == 0)
         #expect(provider.sessions.count == 1)
@@ -100,68 +103,43 @@ struct DictationLifecycleTests {
         controller.handle(.arm)
         controller.handle(activation)
         controller.handle(.finish)
-        await wait { field.state?.value == "finished" }
+        try await waitFor { field.state?.value == "finished" }
         #expect(starts == 1)
     }
 
     @Test func traceIdentifiesDeliveryOutcomeWithoutSavingPrivateText() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("dictation.log")
-        let log = DictationLog(url: url)
+        let log = DiagnosticCapture()
         let session = MemorySession()
         session.sendFinal = false
         let panel = SilentPanel()
-        let text = "Private spoken sentence"
+        let draft = "DRAFT_4179"
+        let final = "FINAL_3826"
+        let document = "DOCUMENT_2964"
         let field = FakeDestination()
-        field.state = FieldState(value: "Private document", range: NSRange(location: 0, length: 0))
+        field.state = FieldState(value: document, range: NSRange(location: 0, length: 0))
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
-            trace: DictationTrace(log: log),
+            trace: log.trace,
             insertion: { trace in
                 TextInsertion(destination: field, trace: trace)
             })
+        await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
-        session.output.continuation.yield(.preview("Private spoken"))
-        await wait { panel.text == "Private spoken" }
+        session.output.continuation.yield(.preview(draft))
+        try await waitFor { panel.text == draft }
         controller.handle(.finish)
-        await session.untilAudioEnds()
-        session.output.continuation.yield(.final(text))
-        await wait { !panel.isVisible }
-        log.flush()
-        let lines = try String(contentsOf: url, encoding: .utf8)
-        for event in [
-            "attempt.armed", "gesture.hold", "gesture.finish", "audio.stopped",
-            "provider.connected", "provider.final",
-            "delivery.inserted"
-        ] {
-            #expect(lines.contains(event))
+        try await session.untilAudioEnds()
+        session.output.continuation.yield(.final(final))
+        try await waitFor { !panel.isVisible }
+        let entries = log.entries
+        let armed = try #require(entries.first { $0.text.hasPrefix("attempt.armed ") }?.session)
+        let delivered = try #require(entries.first { $0.text == "delivery.inserted" }?.session)
+        #expect(delivered == armed)
+        for marker in [draft, final, document] {
+            #expect(!entries.contains { $0.text.contains(marker) })
         }
-        #expect(!lines.contains(text))
-        #expect(!lines.contains("Private document"))
-        let sessions = lines.split(separator: "\n").compactMap {
-            $0.split(separator: " ").first { $0.hasPrefix("session=") }
-        }
-        #expect(Set(sessions).count == 1)
-    }
-
-    @Test func localLogKeepsOnePreviousFileAndRestrictsReadAccess() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("dictation.log")
-        let log = DictationLog(url: url, maxBytes: 1)
-        for event in ["first", "second", "third"] { log.append(event) }
-        log.flush()
-        #expect(try String(contentsOf: url, encoding: .utf8).hasSuffix(" third\n"))
-        #expect(
-            try String(contentsOf: url.appendingPathExtension("1"), encoding: .utf8).hasSuffix(
-                " second\n"))
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        #expect(attributes[.posixPermissions] as? Int == 0o600)
     }
 
     func isolatedSettings() throws -> VoiceSettings {
@@ -182,14 +160,13 @@ struct DictationLifecycleTests {
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
+        await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.handsFree)
         session.output.continuation.yield(.preview("new"))
-        let deadline = ContinuousClock.now + .seconds(2)
-        while panel.text != "new", ContinuousClock.now < deadline { await Task.yield() }
-        #expect(panel.text == "new")
+        try await waitFor { panel.text == "new" }
         controller.handle(.cancel)
-        await session.untilCancelled()
+        try await session.untilCancelled()
         #expect(field.state == original)
         #expect(field.writes == 0)
     }
@@ -207,23 +184,46 @@ struct DictationLifecycleTests {
             settings: settings, providers: [StubProvider(session: session)],
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
+        await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(handsFree ? .handsFree : .hold)
         session.output.continuation.yield(.preview("web"))
-        let deadline = ContinuousClock.now + .seconds(2)
-        while panel.text != "web", ContinuousClock.now < deadline { await Task.yield() }
-        #expect(panel.text == "web")
+        try await waitFor { panel.text == "web" }
         #expect(field.state == original)
         controller.handle(.finish)
-        await session.untilAudioEnds()
+        try await session.untilAudioEnds()
         session.output.continuation.yield(.final("WebSocket"))
-        await session.untilCancelled()
-        await wait { !panel.isVisible }
+        try await session.untilCancelled()
+        try await waitFor { !panel.isVisible }
         #expect(!panel.isVisible)
         #expect(
             field.state
                 == FieldState(value: "Use WebSocket here", range: NSRange(location: 13, length: 0)))
         #expect(field.writes == 1)
+    }
+
+    @Test(arguments: ["", "   ", "\n"])
+    func silentFinalPreservesTheSelectionWithoutAnInsertionError(_ final: String) async throws {
+        let session = MemorySession()
+        session.sendFinal = false
+        let field = FakeDestination()
+        let original = FieldState(value: "Use old!", range: NSRange(location: 4, length: 3))
+        field.state = original
+        let panel = SilentPanel()
+        let controller = DictationController(
+            settings: try isolatedSettings(), providers: [StubProvider(session: session)],
+            panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
+            insertion: { _ in TextInsertion(destination: field) })
+        await controller.prepareTestInput()
+        controller.handle(.arm)
+        controller.handle(.hold)
+        controller.handle(.finish)
+        try await session.untilAudioEnds()
+        session.output.continuation.yield(.final(final))
+        try await waitFor { !panel.isVisible }
+        #expect(field.state == original)
+        #expect(field.writes == 0 && field.pastes == 0)
+        #expect(controller.errors.entries.isEmpty)
     }
 
     @Test func failedInsertionClosesPanelAndKeepsFinalText() async throws {
@@ -235,14 +235,15 @@ struct DictationLifecycleTests {
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
+        await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
         session.output.continuation.yield(.preview("draft"))
-        await wait { panel.text == "draft" }
+        try await waitFor { panel.text == "draft" }
         controller.handle(.finish)
-        await wait { !panel.isVisible }
+        try await waitFor { !panel.isVisible }
         #expect(field.writes == 1)
-        #expect(panel.text == "draft")
+        #expect(controller.errors.entries.map(\.source) == ["Text insertion"])
         #expect(controller.recoverableText == "finished")
     }
 
@@ -269,6 +270,7 @@ extension DictationLifecycleTests {
             settings: settings, providers: [provider], panel: SilentPanel(),
             microphone: { microphone }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: FakeDestination()) })
+        await controller.prepareTestInput()
         controller.handle(.arm)
         settings.livePolicy = policy == .always ? .never : .always
         controller.handle(handsFree ? .handsFree : .hold)
@@ -276,7 +278,7 @@ extension DictationLifecycleTests {
         #expect(uploads == 0)
         controller.handle(.finish)
         let live = policy == .always || (policy == .handsFree && handsFree)
-        await wait { controller.recoverableText == (live ? "finished" : "recorded") }
+        try await waitFor { controller.recoverableText == (live ? "finished" : "recorded") }
         #expect(uploads == (live ? 0 : 1))
         #expect(provider.sessions.count == (live ? 0 : 1))
     }
@@ -295,60 +297,79 @@ extension DictationLifecycleTests {
                 steps.append("editor")
                 return TextInsertion(destination: field)
             })
+        await controller.prepareTestInput()
         controller.handle(.arm)
         #expect(steps == ["editor", "microphone"])
         controller.handle(.hold)
         controller.handle(.finish)
         controller.handle(.arm)
         controller.handle(.cancel)
-        await session.untilAudioEnds()
+        try await session.untilAudioEnds()
         session.output.continuation.yield(.final("first phrase"))
-        await session.untilCancelled()
-        await wait { field.state?.value == "first phrase" }
+        try await session.untilCancelled()
+        try await waitFor { field.state?.value == "first phrase" }
         #expect(field.state?.value == "first phrase")
         #expect(field.writes == 1)
     }
 
     @Test func confirmedNewDictationRejectsLateOldFinal() async throws {
+        let oldFinal = QueuedTranscript(.final("stale"))
         let first = MemorySession()
         first.sendFinal = false
+        first.queued = oldFinal
         let next = MemorySession()
+        next.sendFinal = false
         let provider = StubProvider(sessions: [first, next])
-        let field = FakeDestination()
+        let firstField = FakeDestination()
+        let nextField = FakeDestination()
+        var fields = [firstField, nextField]
+        let log = DiagnosticCapture()
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [provider],
             panel: SilentPanel(), microphone: { StubMicrophone {} }, secureInput: { false },
-            insertion: { _ in TextInsertion(destination: field) })
+            trace: log.trace, insertion: { _ in TextInsertion(destination: fields.removeFirst()) })
+        await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
         controller.handle(.finish)
-        await first.untilAudioEnds()
+        try await waitFor { first.finishCount == 1 && oldFinal.isQueued }
         controller.handle(.arm)
         controller.handle(.handsFree)
-        first.output.continuation.yield(.final("stale"))
+        try await waitFor { next.sendStarted }
+        oldFinal.release()
+        try await waitFor {
+            log.entries.contains { $0.text == "provider.ignoredClosedSessionEvent" }
+        }
+        #expect(controller.recoverableText.isEmpty)
+        #expect(firstField.writes == 0 && nextField.writes == 0)
         controller.handle(.finish)
-        await next.untilCancelled()
-        await wait { field.state?.value == "finished" }
-        #expect(field.state?.value == "finished")
-        #expect(field.writes == 1)
+        try await waitFor { next.finishCount == 1 }
+        next.output.continuation.yield(.final("second session"))
+        try await waitFor { nextField.state?.value == "second session" }
+        #expect(firstField.state?.value == "")
+        #expect(nextField.writes == 1)
+        #expect(controller.recoverableText == "second session")
     }
 }
 
 @MainActor
 final class StubProvider: TranscriptionProvider {
     let id = "soniox"
-    let name = "Fixture"
+    let name: StaticString = "Fixture"
     let sampleRate = 16000.0
+    var maxRecordingBytes: Int?
     var sessions: [MemorySession]
     init(sessions: [MemorySession]) { self.sessions = sessions }
     convenience init(session: MemorySession) { self.init(sessions: [session]) }
     var transcribeFile: (URL, TranscriptionOptions) async throws -> String = { _, _ in
         throw DictationError("Unexpected recorded transcription")
     }
-    func transcribe(file: URL, options: TranscriptionOptions) async throws -> String {
+    func transcribe(file: URL, key: String, options: TranscriptionOptions) async throws -> String {
         try await transcribeFile(file, options)
     }
-    func start(options: TranscriptionOptions) async throws -> any TranscriptionSession {
+    func start(
+        key: String, options: TranscriptionOptions
+    ) async throws -> any TranscriptionSession {
         guard !sessions.isEmpty else { throw DictationError("Unexpected session") }
         return sessions.removeFirst()
     }
@@ -364,11 +385,4 @@ final class SilentPanel: DictationPresenting {
         isVisible = true
     }
     func hide() { isVisible = false }
-}
-
-@MainActor
-func wait(until condition: () -> Bool) async {
-    let deadline = ContinuousClock.now + .seconds(2)
-    while !condition(), ContinuousClock.now < deadline { await Task.yield() }
-    #expect(condition())
 }

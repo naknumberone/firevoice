@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import FireVoice
 
@@ -12,13 +13,10 @@ struct RecordedProviderTests {
             defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
         let field = FakeDestination()
         let microphone = StubMicrophone {}
-        let http = TranscriptionHTTP { request, body in
-            #expect(request.url?.path == "/v1/audio/transcriptions")
-            #expect(body != nil)
-            return try response(to: request, json: #"{"text":"готово"}"#)
+        let http = TranscriptionHTTP { request, _ in
+            try response(to: request, json: #"{"text":"готово"}"#)
         }
         let provider = OpenAIProvider(
-            readKey: { _ in "fixture" },
             socket: { _ in
                 Issue.record("A fresh installation started live transcription.")
                 return FixtureSocket()
@@ -28,12 +26,13 @@ struct RecordedProviderTests {
             panel: SilentPanel(), microphone: { microphone }, secureInput: { false },
             insertion: { _ in TextInsertion(destination: field) })
         defer { controller.shutdown() }
+        await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
         microphone.output.continuation.yield(Data([1, 2, 3, 4]))
         #expect(field.writes == 0)
         controller.handle(.finish)
-        await wait { field.state?.value == "готово" }
+        try await waitFor { field.state?.value == "готово" }
         #expect(field.writes == 1)
     }
 
@@ -42,12 +41,22 @@ struct RecordedProviderTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try contents.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
+        let uploads = OSAllocatedUnfairLock(initialState: [URL]())
         let http = TranscriptionHTTP { request, body in
             #expect(request.url?.absoluteString == "https://api.openai.com/v1/audio/transcriptions")
             #expect(request.httpMethod == "POST")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
-            let data = try Data(contentsOf: #require(body))
+            let body = try #require(body)
+            uploads.withLock { $0.append(body) }
+            let data = try Data(contentsOf: body)
             let form = try #require(String(data: data, encoding: .utf8))
+            let header = try #require(request.value(forHTTPHeaderField: "Content-Type"))
+            let prefix = "multipart/form-data; boundary="
+            try #require(header.hasPrefix(prefix))
+            let boundary = header.dropFirst(prefix.count)
+            #expect(!boundary.isEmpty)
+            #expect(form.hasPrefix("--\(boundary)\r\n"))
+            #expect(form.hasSuffix("--\(boundary)--\r\n"))
             for pair in [
                 ("model", "gpt-transcribe"), ("languages[]", "ru"), ("languages[]", "en"),
                 ("keywords[]", "SwiftUI")
@@ -57,61 +66,170 @@ struct RecordedProviderTests {
             #expect(data.range(of: contents) != nil)
             return try response(to: request, json: #"{"text":"готово"}"#)
         }
-        let provider = OpenAIProvider(readKey: { _ in "fixture" }, http: http)
-        #expect(try await provider.transcribe(file: file, options: options) == "готово")
+        let provider = OpenAIProvider(http: http)
+        #expect(
+            try await provider.transcribe(file: file, key: "fixture", options: options) == "готово")
+        let bodies = uploads.withLock { $0 }
+        try #require(bodies.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: bodies[0].path))
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func sonioxUploadsPollsAndRemovesItsResources(rejected: Bool) async throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try Data([1, 2]).write(to: file)
+    @Test(arguments: [false, true])
+    func interruptedUploadRemovesTheTemporaryMultipartFile(cancel: Bool) async throws {
+        let file = try temporaryAudioFile()
         defer { try? FileManager.default.removeItem(at: file) }
-        let fileID = UUID().uuidString.lowercased()
-        let jobID = UUID().uuidString.lowercased()
-        let deleted = AsyncStream<String>.makeStream()
-        let http = TranscriptionHTTP { request, body in
-            let path = try #require(request.url?.path)
-            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
-            switch (request.httpMethod, path) {
-            case ("POST", "/v1/files"):
-                #expect(body != nil)
-                return try response(to: request, json: #"{"id":"\#(fileID)"}"#)
-            case ("POST", "/v1/transcriptions"):
-                let data = try #require(request.httpBody)
-                let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-                #expect(json["model"] as? String == "stt-async-v6")
-                #expect(json["file_id"] as? String == fileID)
-                #expect(json["language_hints"] as? [String] == ["ru", "en"])
-                #expect((json["context"] as? [String: [String]])?["terms"] == ["SwiftUI"])
-                return try response(to: request, json: #"{"id":"\#(jobID)","status":"queued"}"#)
-            case ("GET", "/v1/transcriptions/" + jobID):
-                return try response(
-                    to: request,
-                    json: rejected
-                        ? #"{"status":"error","error_message":"bad audio"}"#
-                        : #"{"status":"completed"}"#)
-            case ("GET", "/v1/transcriptions/" + jobID + "/transcript"):
-                #expect(!rejected)
-                return try response(to: request, json: #"{"text":"готово"}"#)
-            case ("DELETE", _):
-                deleted.continuation.yield(path)
-                if path == "/v1/files/" + fileID { deleted.continuation.finish() }
-                return try response(to: request, json: "", status: 204)
-            default:
-                throw URLError(.unsupportedURL)
+        let uploaded = OSAllocatedUnfairLock(initialState: Optional<URL>.none)
+        let http = TranscriptionHTTP { _, body in
+            let body = try #require(body)
+            try #require(FileManager.default.fileExists(atPath: body.path))
+            uploaded.withLock { $0 = body }
+            if cancel {
+                try await Task.sleep(for: .seconds(30))
+                Issue.record("Upload continued after cancellation")
             }
+            throw URLError(.networkConnectionLost)
         }
-        let provider = SonioxProvider(readKey: { _ in "fixture" }, http: http)
-        if rejected {
-            await #expect(throws: DictationError.self) {
-                try await provider.transcribe(file: file, options: options)
-            }
+        let provider = OpenAIProvider(http: http)
+        let upload = Task {
+            try await provider.transcribe(file: file, key: "fixture", options: options)
+        }
+        defer { upload.cancel() }
+        try await waitFor { uploaded.withLock { $0 != nil } }
+        if cancel {
+            upload.cancel()
+            await #expect(throws: CancellationError.self) { try await upload.value }
         } else {
-            #expect(try await provider.transcribe(file: file, options: options) == "готово")
+            await #expect(throws: URLError(.networkConnectionLost)) { try await upload.value }
         }
-        var paths: [String] = []
-        for await path in deleted.stream { paths.append(path) }
-        #expect(paths == ["/v1/transcriptions/" + jobID, "/v1/files/" + fileID])
+        let body = try #require(uploaded.withLock { $0 })
+        #expect(!FileManager.default.fileExists(atPath: body.path))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func sonioxFetchesTranscriptOnlyAfterCompletedStatus()
+        async throws
+    {
+        let file = try temporaryAudioFile()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let server = SonioxRecordingServer(statuses: ["queued", "processing", "completed"])
+        let provider = SonioxProvider(http: server.http, waitToPoll: { _ in })
+        #expect(
+            try await provider.transcribe(file: file, key: "fixture", options: options) == "готово")
+        try await server.requireCleanup()
+        let job = server.jobPath
+        #expect(
+            await server.requests == [
+                "POST /v1/files", "POST /v1/transcriptions",
+                "GET " + job, "GET " + job, "GET " + job, "GET " + job + "/transcript",
+                "DELETE " + job, "DELETE " + server.filePath
+            ])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func sonioxRejectionDeletesJobAndFileWithoutTranscript()
+        async throws
+    {
+        let file = try temporaryAudioFile()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let server = SonioxRecordingServer(statuses: ["error"])
+        let provider = SonioxProvider(http: server.http)
+        await #expect(throws: DictationError.self) {
+            try await provider.transcribe(file: file, key: "fixture", options: options)
+        }
+        try await server.requireCleanup()
+        #expect(
+            await server.requests == [
+                "POST /v1/files", "POST /v1/transcriptions", "GET " + server.jobPath,
+                "DELETE " + server.jobPath, "DELETE " + server.filePath
+            ])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellationDuringProcessingDeletesResourcesWithoutTranscript() async throws {
+        let file = try temporaryAudioFile()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let server = SonioxRecordingServer(statuses: ["processing"])
+        let waiting = AsyncStream<Bool>.makeStream()
+        let hold = AsyncStream<Void>.makeStream()
+        defer { hold.continuation.finish() }
+        let provider = SonioxProvider(
+            http: server.http,
+            waitToPoll: { _ in
+                waiting.continuation.yield(true)
+                for await _ in hold.stream {}
+                try Task.checkCancellation()
+            })
+        let task = Task {
+            defer { waiting.continuation.finish() }
+            return try await provider.transcribe(file: file, key: "fixture", options: options)
+        }
+        defer { task.cancel() }
+        var signal = waiting.stream.makeAsyncIterator()
+        try #require(await signal.next() == true)
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        try await server.requireCleanup()
+        #expect(
+            await server.requests == [
+                "POST /v1/files", "POST /v1/transcriptions", "GET " + server.jobPath,
+                "DELETE " + server.jobPath, "DELETE " + server.filePath
+            ])
+    }
+}
+
+private actor SonioxRecordingServer {
+    private let fileID = UUID().uuidString.lowercased()
+    private let jobID = UUID().uuidString.lowercased()
+    nonisolated var filePath: String { "/v1/files/" + fileID }
+    nonisolated var jobPath: String { "/v1/transcriptions/" + jobID }
+    private var statuses: [String]
+    private let cleanup = AsyncStream<Bool>.makeStream()
+    private(set) var requests: [String] = []
+
+    init(statuses: [String]) { self.statuses = statuses }
+
+    nonisolated var http: TranscriptionHTTP {
+        TranscriptionHTTP { request, body in try await self.respond(to: request, body: body) }
+    }
+
+    func requireCleanup(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        var signal = cleanup.stream.makeAsyncIterator()
+        try #require(await signal.next() == true, sourceLocation: sourceLocation)
+    }
+
+    private func respond(to request: URLRequest, body: URL?) throws -> (Data, URLResponse) {
+        let method = try #require(request.httpMethod)
+        let path = try #require(request.url?.path)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
+        requests.append(method + " " + path)
+        switch (method, path) {
+        case ("POST", "/v1/files"):
+            #expect(body != nil)
+            return try response(to: request, json: #"{"id":"\#(fileID)"}"#)
+        case ("POST", "/v1/transcriptions"):
+            let data = try #require(request.httpBody)
+            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(json["model"] as? String == "stt-async-v6")
+            #expect(json["file_id"] as? String == fileID)
+            #expect(json["language_hints"] as? [String] == ["ru", "en"])
+            #expect((json["context"] as? [String: [String]])?["terms"] == ["SwiftUI"])
+            return try response(to: request, json: #"{"id":"\#(jobID)","status":"queued"}"#)
+        case ("GET", jobPath):
+            let status = try #require(statuses.first)
+            statuses.removeFirst()
+            return try response(to: request, json: #"{"status":"\#(status)"}"#)
+        case ("GET", jobPath + "/transcript"):
+            return try response(to: request, json: #"{"text":"готово"}"#)
+        case ("DELETE", jobPath):
+            return try response(to: request, json: "", status: 204)
+        case ("DELETE", filePath):
+            cleanup.continuation.yield(true)
+            cleanup.continuation.finish()
+            return try response(to: request, json: "", status: 204)
+        default:
+            Issue.record("Unexpected request: \(method) \(path)")
+            throw URLError(.unsupportedURL)
+        }
     }
 }
 
@@ -122,4 +240,10 @@ private func response(to request: URLRequest, json: String, status: Int = 200) t
     let response = try #require(
         HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
     return (Data(json.utf8), response)
+}
+
+private func temporaryAudioFile() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data([1, 2]).write(to: url)
+    return url
 }

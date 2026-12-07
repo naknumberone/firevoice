@@ -17,18 +17,13 @@ struct TextInsertionTests {
     }
 
     @Test func changedSelectionHasADistinctFailureInTheLog() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("dictation.log")
-        let log = DictationLog(url: url)
+        let log = DiagnosticCapture()
         let field = FakeDestination()
         let insertion = try #require(
-            TextInsertion(destination: field, trace: DictationTrace(log: log)))
+            TextInsertion(destination: field, trace: log.trace))
         field.state = FieldState(value: "manual edit", range: NSRange(location: 1, length: 0))
         #expect(!(await insertion.finish("sensitive transcript")))
-        log.flush()
-        let lines = try String(contentsOf: url, encoding: .utf8)
+        let lines = log.entries.map(\.text).joined(separator: "\n")
         #expect(lines.contains("delivery.editorChanged"))
         #expect(!lines.contains("manual edit"))
         #expect(!lines.contains("sensitive transcript"))
@@ -163,26 +158,46 @@ struct TextInsertionTests {
         #expect(!(await insertion.finish("once")))
         #expect(field.pastes == 1)
         #expect(field.writes == 0)
+        #expect(field.restores == 0)
     }
 
-    @Test func delayedEditorAcknowledgmentDoesNotDuplicateTextOrLoseTheFinal() async throws {
+    enum EditorResponse: CaseIterable { case immediate, delayed }
+
+    @Test(arguments: EditorResponse.allCases)
+    func finalReplacesEarlierDraftOnlyOnce(response: EditorResponse) async throws {
+        let clock = ManualClock()
         let field = FakeDestination()
-        let insertion = try #require(TextInsertion(destination: field))
-        field.delayed = true
-        _ = insertion.preview("Fire")
-        #expect(await insertion.finish("Fire Voice"))
+        let insertion = try #require(TextInsertion(destination: field, clock: clock.clock))
+        field.delayed = response == .delayed
+        try #require(insertion.preview("Fire"))
+        let final = Task { await insertion.finish("Fire Voice") }
+        if response == .delayed {
+            try await waitFor { clock.sleeperCount == 1 }
+            field.applyPendingWrite()
+            clock.advance(by: .milliseconds(20))
+            try await waitFor { field.writes == 2 && clock.sleeperCount == 1 }
+            field.applyPendingWrite()
+            clock.advance(by: .milliseconds(20))
+        }
+        #expect(await final.value)
         #expect(field.state?.value == "Fire Voice")
         #expect(field.writes == 2)
         #expect(field.pastes == 0)
     }
 
-    @Test func finalReplacesEarlierDraftOnlyOnce() async throws {
+    @Test(arguments: [false, true])
+    func lateWakeChecksWhetherTheEditorAppliedTheFinal(applied: Bool) async throws {
+        let clock = ManualClock()
         let field = FakeDestination()
-        let insertion = try #require(TextInsertion(destination: field))
-        #expect(insertion.preview("Fire"))
-        #expect(await insertion.finish("Fire Voice"))
-        #expect(field.state?.value == "Fire Voice")
-        #expect(field.writes == 2)
+        field.delayed = true
+        let insertion = try #require(TextInsertion(destination: field, clock: clock.clock))
+        let final = Task { await insertion.finish("once") }
+        try await waitFor { field.writes == 1 && clock.sleeperCount == 1 }
+        if applied { field.applyPendingWrite() }
+        clock.advance(by: .seconds(1))
+        #expect(await final.value == applied)
+        #expect(field.state?.value == (applied ? "once" : ""))
+        #expect(field.writes == 1 && field.pastes == 0)
     }
 
     @Test func unchangedFinalClosesTheInsertion() async throws {
@@ -224,6 +239,15 @@ final class FakeDestination: TextDestination {
     var resultOfPaste: String?
     var ignoresPaste = false
     var delayed = false
+    private var pendingWrite: FieldState?
+
+    func applyPendingWrite() {
+        guard let pendingWrite else { return }
+        state = pendingWrite
+        self.pendingWrite = nil
+    }
+
+    var didWrite: (() -> Void)?
 
     func paste(_ text: String, replacing original: FieldState) async -> (() -> Void)? {
         guard allowsPaste, state == original else { return nil }
@@ -243,13 +267,11 @@ final class FakeDestination: TextDestination {
         writes += 1
         guard writeResult else { return false }
         if delayed {
-            Task {
-                await Task.yield()
-                state = edit.after
-            }
+            pendingWrite = edit.after
         } else {
             state = edit.after
         }
+        didWrite?()
         return true
     }
 }

@@ -87,7 +87,8 @@ struct TranscriptRevealTests {
         surface.clear()
     }
 
-    @MainActor @Test func capsuleTracksVoiceAndStopsMovingAfterRelease() async throws {
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func capsuleTracksVoiceAndStopsMovingAfterRelease() async throws {
         let surface = TranscriptSurface(frame: .zero)
         defer { surface.clear() }
         let meter = MicrophoneMeter()
@@ -100,29 +101,35 @@ struct TranscriptRevealTests {
         #expect(!indicator.isHidden && scroll.isHidden)
         let lastBar = try #require(indicator.layer?.sublayers?.last)
         let restingHeight = lastBar.bounds.height
+        let observation = try #require(indicator.observation)
         meter.publish(meanSquare: 0.1)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while lastBar.bounds.height == restingHeight, ContinuousClock.now < deadline {
-            await Task.yield()
-        }
+        meter.finish()
+        await observation.value
         #expect(lastBar.bounds.height > restingHeight)
 
         let processing = surface.update(.processing, limit: 360, reduceMotion: false)
         #expect(processing == size)
         #expect(scroll.isHidden && !indicator.isHidden)
         #expect(lastBar.bounds.height == restingHeight)
+    }
 
+    @MainActor @Test func previewUsesReadableTextWithReducedTransparency() throws {
+        let surface = TranscriptSurface(frame: .zero)
+        defer { surface.clear() }
         let reduced = surface.update(
             .livePreview("Swift"), limit: 360,
             reduceMotion: true, reduceTransparency: true)
-        #expect(reduced.width < size.width)
+        #expect(reduced.width < 62)
+        let scroll = try #require(surface.subviews.compactMap { $0 as? NSScrollView }.first)
         #expect(!scroll.isHidden)
         let editor = try #require(scroll.documentView as? NSTextView)
         let font = try #require(
             editor.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
         #expect(font.pointSize == 13)
-        surface.update(.livePreview("Swift"), limit: 360, reduceMotion: true)
-        #expect(indicator.isHidden && !scroll.isHidden)
+        let backdrop = try #require(
+            surface.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
+        let colors = try #require(backdrop.colors as? [CGColor])
+        #expect(!colors.isEmpty && colors.allSatisfy { $0.alpha == 1 })
     }
 
     @Test func meterBoundsSilenceAndLoudSpeechAndKeepsOnlyTheLatestLevel() async {

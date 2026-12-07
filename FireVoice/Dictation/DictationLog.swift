@@ -1,63 +1,74 @@
 import Foundation
 import OSLog
 
-struct DictationTrace: Sendable {
-    private static let defaultURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/FireVoice/dictation.log")
-    static let standard = DictationTrace(
-        log:
-            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
-            ? DictationLog(url: defaultURL) : nil)
-    let log: DictationLog?
-    var session: UUID?
+/// Public diagnostics accept app-authored text, numeric status codes and flags.
+/// A transcript, server reply, URL or arbitrary Swift String cannot be interpolated.
+struct DiagnosticMessage: ExpressibleByStringInterpolation, Sendable {
+    let text: String
 
-    func record(_ event: String) {
-        log?.append(session.map { "session=" + $0.uuidString + " " + event } ?? event)
+    init(stringLiteral value: StaticString) { text = value.description }
+    init(stringInterpolation: StringInterpolation) { text = stringInterpolation.text }
+
+    struct StringInterpolation: StringInterpolationProtocol {
+        fileprivate var text = ""
+
+        init(literalCapacity: Int, interpolationCount: Int) {
+            text.reserveCapacity(literalCapacity)
+        }
+
+        mutating func appendLiteral(_ value: StaticString) { text += value.description }
+        mutating func appendInterpolation(_ value: StaticString) { text += value.description }
+        mutating func appendInterpolation(_ value: DiagnosticMessage) { text += value.text }
+        mutating func appendInterpolation<T: FixedWidthInteger>(_ value: T) {
+            text += String(value)
+        }
+        mutating func appendInterpolation(_ value: Bool) { text += String(value) }
     }
 }
 
-final class DictationLog: Sendable {
-    private let url: URL
-    private let queue = DispatchQueue(label: "local.firevoice.dictation-log", qos: .utility)
-    private let maxBytes: Int
+struct DictationTrace: Sendable {
+    static let standard = DictationTrace(category: "dictation")
+    static let app = DictationTrace(category: "app")
+    static let errors = DictationTrace(category: "errors")
 
-    init(url: URL, maxBytes: Int = 1024 * 1024) {
-        self.url = url
-        self.maxBytes = maxBytes
+    private let enabled: @Sendable (OSLogType) -> Bool
+    private let emit: @Sendable (OSLogType, DiagnosticMessage, UUID?) -> Void
+    private var session: UUID?
+
+    private init(category: String) {
+        let logger: Logger =
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+            ? Logger(subsystem: "local.firevoice.FireVoice", category: category) : .disabled
+        self.init(
+            enabled: { logger.isEnabled(type: $0) },
+            emit: { level, event, session in
+                if let session {
+                    logger.log(
+                        level: level,
+                        "session=\(session.uuidString, privacy: .public) \(event.text, privacy: .public)"
+                    )
+                } else {
+                    logger.log(level: level, "\(event.text, privacy: .public)")
+                }
+            })
     }
 
-    func append(_ event: String) {
-        let line =
-            Date.now.ISO8601Format(
-                .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(
-                    separator: .omitted))
-            + " pid=" + String(ProcessInfo.processInfo.processIdentifier) + " " + event + "\n"
-        queue.async { [self] in
-            do {
-                let files = FileManager.default
-                try files.createDirectory(
-                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                    attributes: [.posixPermissions: 0o700])
-                if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                    size >= maxBytes
-                {
-                    let backup = url.appendingPathExtension("1")
-                    if files.fileExists(atPath: backup.path) { try files.removeItem(at: backup) }
-                    try files.moveItem(at: url, to: backup)
-                }
-                let descriptor = Darwin.open(
-                    url.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
-                guard descriptor >= 0 else {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
-                let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-                try file.write(contentsOf: Data(line.utf8))
-            } catch {
-                Logger(subsystem: "local.firevoice.FireVoice", category: "diagnostics")
-                    .error("Could not write dictation.log, error code \((error as NSError).code)")
-            }
-        }
+    init(
+        enabled: @escaping @Sendable (OSLogType) -> Bool = { _ in true },
+        emit: @escaping @Sendable (OSLogType, DiagnosticMessage, UUID?) -> Void
+    ) {
+        self.enabled = enabled
+        self.emit = emit
     }
 
-    func flush() { queue.sync {} }
+    func forSession(_ id: UUID?) -> Self {
+        var trace = self
+        trace.session = id
+        return trace
+    }
+
+    func record(_ event: @autoclosure () -> DiagnosticMessage, level: OSLogType = .debug) {
+        guard enabled(level) else { return }
+        emit(level, event(), session)
+    }
 }

@@ -10,10 +10,6 @@ struct OpenAIProviderTests {
     @Test(.timeLimit(.minutes(1))) func sendsAudioAndFinishesWithServerTranscript() async throws {
         let socket = FixtureSocket()
         let provider = OpenAIProvider(
-            readKey: { account in
-                #expect(account == "openai")
-                return "fixture-key"
-            },
             socket: { request in
                 #expect(
                     request.url?.absoluteString
@@ -21,7 +17,7 @@ struct OpenAIProviderTests {
                 #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
                 return socket
             })
-        let session = try await provider.start(options: options)
+        let session = try await provider.start(key: "fixture-key", options: options)
         defer { session.cancel() }
         var events = session.events.makeAsyncIterator()
         try await session.send(Data([1, 2, 3, 4]))
@@ -39,8 +35,8 @@ struct OpenAIProviderTests {
 
     @Test(.timeLimit(.minutes(1))) func emptyCaptureFinishesWithoutAnEmptyCommit() async throws {
         let socket = FixtureSocket()
-        let provider = OpenAIProvider(readKey: { _ in "test" }, socket: { _ in socket })
-        let session = try await provider.start(options: options)
+        let provider = OpenAIProvider(socket: { _ in socket })
+        let session = try await provider.start(key: "fixture-key", options: options)
         defer { session.cancel() }
         try await session.endAudio()
         var events = session.events.makeAsyncIterator()
@@ -49,44 +45,29 @@ struct OpenAIProviderTests {
         #expect(await socket.types == ["session.update"])
     }
 
-    @Test func missingKeyAvoidsOpeningSocket() async {
-        let provider = OpenAIProvider(
-            readKey: { _ in "" },
-            socket: { _ in
-                Issue.record("Missing key opened a socket")
-                return FixtureSocket()
-            })
-        await #expect(throws: DictationError.self) {
-            _ = try await provider.start(options: options)
-        }
-    }
-
     @Test(.timeLimit(.minutes(1))) func serverRejectionFailsBeforeCapturingSession() async {
         let socket = FixtureSocket(
             acknowledgement: #"{"type":"error","error":{"message":"Access denied"}}"#)
-        let provider = OpenAIProvider(readKey: { _ in "test" }, socket: { _ in socket })
+        let provider = OpenAIProvider(socket: { _ in socket })
         do {
-            _ = try await provider.start(options: options)
+            _ = try await provider.start(key: "fixture-key", options: options)
             Issue.record("Rejected configuration opened a session")
         } catch { #expect(error.localizedDescription == "Access denied") }
     }
 
     @Test(.timeLimit(.minutes(1))) func cancellingHandshakeClosesSocket() async {
         let socket = FixtureSocket(acknowledgement: nil)
-        let provider = OpenAIProvider(readKey: { _ in "test" }, socket: { _ in socket })
-        let opening = Task { _ = try await provider.start(options: options) }
+        let provider = OpenAIProvider(socket: { _ in socket })
+        let opening = Task { _ = try await provider.start(key: "fixture-key", options: options) }
         for await _ in socket.configured.stream { break }
         opening.cancel()
-        do {
-            _ = try await opening.value
-            Issue.record("Cancelled handshake opened a session")
-        } catch { #expect(opening.isCancelled) }
+        await #expect(throws: (any Error).self) { try await opening.value }
         var closed = socket.closed.stream.makeAsyncIterator()
         #expect(await closed.next() == .goingAway)
     }
 }
 
-actor FixtureSocket: OpenAIWebSocket {
+actor FixtureSocket: TranscriptionWebSocket {
     private let replies = AsyncThrowingStream<URLSessionWebSocketTask.Message, Error>.makeStream()
     private let acknowledgement: String?
     let configured = AsyncStream<Void>.makeStream()

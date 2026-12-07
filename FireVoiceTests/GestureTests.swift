@@ -22,10 +22,14 @@ struct GestureTests {
         #expect(gesture.handle(.release, at: 0.24).isEmpty)
     }
 
-    @Test func holdAndChords() {
+    @Test func chordCancelsPendingHold() {
         var gesture = ActivationGesture()
         _ = gesture.handle(.down, at: 1)
         #expect(gesture.handle(.chord, at: 1.1) == [.cancel])
+    }
+
+    @Test func spaceDuringHoldStartsHandsFree() {
+        var gesture = ActivationGesture()
         _ = gesture.handle(.down, at: 2)
         #expect(gesture.handle(.timer, at: 2.5) == [.hold])
         #expect(gesture.handle(.space, at: 3) == [.handsFree])
@@ -45,11 +49,15 @@ struct GestureTests {
         #expect(gesture.handle(.release, at: 2.04) == [.finish])
     }
 
-    @Test func singleTapExpiresAndHoldFinishesOnRelease() {
+    @Test func singleTapExpires() {
         var gesture = ActivationGesture()
         _ = gesture.handle(.down, at: 1)
         _ = gesture.handle(.release, at: 1.05)
         #expect(gesture.handle(.timer, at: 1.8) == [.cancel])
+    }
+
+    @Test func holdFinishesOnRelease() {
+        var gesture = ActivationGesture()
         _ = gesture.handle(.down, at: 2)
         #expect(gesture.handle(.release, at: 2.7) == [.hold, .finish])
     }

@@ -16,7 +16,8 @@ struct FirstLaunchContent: View {
                     step: step, microphone: flow.permissions.microphone,
                     busy: flow.busy, message: flow.message, reduceMotion: reduceMotion,
                     confirmed: flow.page.confirmed,
-                    perform: { perform(step) }, refresh: flow.refresh)
+                    perform: { perform(step) }, refresh: flow.refresh,
+                    history: controller.errors)
             } else {
                 SettingsView(
                     settings: controller.settings, controller: controller,
@@ -47,6 +48,7 @@ struct OnboardingPage: View {
     var confirmed = false
     let perform: () -> Void
     let refresh: () -> Void
+    var history: ErrorHistory?
     @Namespace private var mark
     @AccessibilityFocusState private var titleFocused: Bool
 
@@ -129,6 +131,7 @@ struct OnboardingPage: View {
                 } else if step == .accessibility || (step == .microphone && microphone == .denied) {
                     Button("Check again", action: refresh).disabled(busy || confirmed)
                 }
+                if let history { OnboardingErrorsButton(history: history) }
                 Spacer()
                 Button(action: perform) {
                     HStack(spacing: 9) {
@@ -230,6 +233,29 @@ private struct InsertionSample: View {
                 guard !Task.isCancelled else { return }
                 letters = count
             }
+        }
+    }
+}
+
+private struct OnboardingErrorsButton: View {
+    @ObservedObject var history: ErrorHistory
+    @State private var showsErrors = false
+
+    var body: some View {
+        if history.storageUnavailable || !history.entries.isEmpty {
+            Button("Errors…") { showsErrors = true }
+                .accessibilityIdentifier("onboarding.errors")
+                .sheet(isPresented: $showsErrors) {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        ErrorsView(history: history)
+                            .frame(
+                                maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        Button("Done") { showsErrors = false }
+                            .keyboardShortcut(.cancelAction).padding([.bottom, .trailing], 20)
+                    }
+                    .frame(width: 520, height: 380)
+                    .background(FireAppearance.page)
+                }
         }
     }
 }

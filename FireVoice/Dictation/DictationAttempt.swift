@@ -1,0 +1,88 @@
+import Foundation
+
+@MainActor
+final class DictationAttempt {
+    let id = UUID()
+    let provider: any TranscriptionProvider
+    let livePolicy: LivePolicy
+    let options: TranscriptionOptions
+    let microphone: any MicrophoneInput
+    var audio: AsyncThrowingStream<Data, Error>?
+    private var apiKey = ""
+    var captureError: Error?
+    private(set) var run: TranscriptionRun?
+    var delivery: Task<Void, Never>?
+    var insertion: TextInsertion?
+    var preview = ""
+    let trace: DictationTrace
+    var hasShownWords = false
+    var handsFree = false
+    var stopping = false
+    var usesLive: Bool { livePolicy.usesLive(handsFree: handsFree) }
+
+    var presentation: DictationContent? {
+        if usesLive && hasShownWords {
+            return preview.allSatisfy(\.isWhitespace) ? nil : .livePreview(preview)
+        }
+        return stopping ? .processing : .recording(microphone.meter)
+    }
+
+    init(
+        provider: any TranscriptionProvider, livePolicy: LivePolicy, terms: [String],
+        input: any MicrophoneInput,
+        trace: DictationTrace
+    ) {
+        self.trace = trace.forSession(id)
+        self.microphone = input
+        self.provider = provider
+        self.livePolicy = livePolicy
+        options = TranscriptionOptions(languages: ["ru", "en"], terms: terms, sessionID: id)
+    }
+
+    func startCapture(key readKey: @autoclosure () throws -> String?) throws {
+        let key = try SourcedFailure.tracking("Keychain", readKey)
+        guard let key, !key.isEmpty else {
+            throw SourcedFailure(
+                "Transcription settings",
+                DictationError("Add your \(provider.name) API key in Dictation settings."))
+        }
+        if let issue = options.terms.lazy.compactMap(provider.termIssue(for:)).first {
+            throw SourcedFailure(
+                "Dictionary", DictationError("\(issue) Edit the marked terms in Dictionary."))
+        }
+        apiKey = key
+        audio = try SourcedFailure.tracking("Microphone") {
+            try microphone.start(sampleRate: provider.sampleRate)
+        }
+    }
+
+    func cancel() {
+        microphone.stop()
+        run?.cancel()
+        delivery?.cancel()
+    }
+
+    func followFinalEdit(by previous: TextInsertion) {
+        guard let insertion, insertion.followFinalEdit(by: previous),
+            handsFree, !stopping, hasShownWords
+        else { return }
+        insertion.preview(preview)
+    }
+
+    func transcribe(_ audio: AsyncThrowingStream<Data, Error>, with run: TranscriptionRun) {
+        self.run = run
+        let input: TranscriptionRun.Input
+        if usesLive {
+            input = .live
+        } else {
+            input = .recorded(
+                sampleRate: provider.sampleRate, maxFileBytes: provider.maxRecordingBytes,
+                transcribe: { [provider, apiKey, options] file in
+                    try await provider.transcribe(file: file, key: apiKey, options: options)
+                })
+        }
+        run.start(audio: audio, input: input) { [provider, apiKey, options] in
+            try await provider.start(key: apiKey, options: options)
+        }
+    }
+}

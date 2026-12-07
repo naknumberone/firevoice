@@ -26,7 +26,10 @@ protocol DictationPresenting: AnyObject {
 final class DictationPanel: DictationPresenting {
     private lazy var surface = TranscriptSurface(frame: .zero)
     private(set) var isVisible = false
+    private let clock: DictationClock
     private var errorDismissal: Task<Void, Never>?
+
+    init(clock: DictationClock = .continuous) { self.clock = clock }
 
     private lazy var window: NSPanel = {
         let panel = NSPanel(
@@ -61,8 +64,8 @@ final class DictationPanel: DictationPresenting {
         if !isVisible { panel.orderFrontRegardless() }
         isVisible = true
         if case .error = content {
-            errorDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            errorDismissal = Task { [weak self, clock] in
+                do { try await clock.sleep(for: .seconds(2)) } catch { return }
                 self?.hide()
             }
         }

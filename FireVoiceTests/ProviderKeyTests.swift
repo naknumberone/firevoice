@@ -17,12 +17,10 @@ struct ProviderKeyTests {
         controller.startInput(keys: keys)
         for id in ["openai", "soniox"] {
             settings.providerID = id
-            let deadline = ContinuousClock.now + .seconds(2)
-            while backend.state.withLock({ $0.reads[id] == nil }), ContinuousClock.now < deadline {
-                await Task.yield()
+            try await waitFor {
+                controller.inputAvailable && backend.state.withLock { $0.reads[id] != nil }
             }
             if id == "openai" { #expect(backend.state.withLock { $0.reads } == ["openai": 1]) }
-            _ = try await keys.read(for: id)
         }
         #expect(backend.state.withLock { $0.reads } == ["openai": 1, "soniox": 1])
     }
@@ -38,28 +36,26 @@ struct ProviderKeyTests {
             }, writeItem: { _, _ in })
         let settings = VoiceSettings(
             defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        let log = DiagnosticCapture()
         var captures = 0
         let controller = DictationController(
             settings: settings,
             microphone: { StubMicrophone { Issue.record("Started microphone") } },
-            secureInput: { false },
+            secureInput: { false }, trace: log.trace,
             insertion: { _ in
                 captures += 1
                 return nil
             })
         #expect(!controller.inputAvailable)
         controller.startInput(keys: keys)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !entered.withLock({ $0 }), ContinuousClock.now < deadline { await Task.yield() }
-        #expect(entered.withLock { $0 })
+        try await waitFor { entered.withLock { $0 } }
         #expect(!controller.inputAvailable)
         #expect(controller.refreshKeyboard() == .unavailable)
         controller.handle(.arm)
         #expect(captures == 0)
         controller.shutdown()
         release.signal()
-        _ = try await keys.read(for: settings.providerID)
-        await Task.yield()
+        try await waitFor { log.entries.contains { $0.text == "keychain.end" } }
         #expect(!controller.inputAvailable)
     }
 
@@ -83,11 +79,9 @@ struct ProviderKeyTests {
         settings.providerID = "soniox"
         let controller = DictationController(settings: settings)
         controller.startInput(keys: keys)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !controller.inputAvailable, ContinuousClock.now < deadline { await Task.yield() }
+        try await waitFor { controller.inputAvailable }
         let write = Task { try await controller.saveKey("fixture", for: "soniox") }
-        while !entered.withLock({ $0 }), ContinuousClock.now < deadline { await Task.yield() }
-        #expect(entered.withLock { $0 })
+        try await waitFor { entered.withLock { $0 } }
         settings.providerID = "openai"
         #expect(!controller.inputAvailable)
         #expect(backend.state.withLock { $0.reads["openai"] } == nil)
@@ -97,8 +91,7 @@ struct ProviderKeyTests {
         } else {
             try await write.value
         }
-        while !controller.inputAvailable, ContinuousClock.now < deadline { await Task.yield() }
-        #expect(controller.inputAvailable)
+        try await waitFor { controller.inputAvailable }
         #expect(backend.state.withLock { $0.reads["openai"] } == 1)
         controller.shutdown()
     }
@@ -109,31 +102,49 @@ struct ProviderKeyTests {
                 == true)
     }
 
-    @Test func dictationCannotStartAKeychainPromptEvenBeforePreparation() async throws {
+    @Test func unpreparedKeyIsEmptyWithoutAKeychainRead() throws {
         let backend = TestKeychain()
         let keys = backend.makeStore()
-        _ = try? await keys.read(for: "openai")
+        #expect(try keys.read(for: "openai") == "")
         #expect(backend.state.withLock { $0.reads.isEmpty })
     }
 
-    @Test func savingReplacingAndRemovingCannotReuseAnOldKey() async throws {
+    @Test func savingTrimsAndCachesTheKey() async throws {
         let backend = TestKeychain()
         let keys = backend.makeStore()
         try await keys.save("  replacement\n", for: "openai")
-        #expect(try await keys.read(for: "openai") == "replacement")
+        #expect(try keys.read(for: "openai") == "replacement")
         #expect(backend.state.withLock { $0.items["openai"] } == "replacement")
         #expect(backend.state.withLock { $0.reads.isEmpty })
+    }
+
+    @Test func rejectedReplacementKeepsThePreparedKey() async throws {
+        let backend = TestKeychain()
+        let keys = backend.makeStore()
+        try await keys.prepare(for: "openai").get()
         backend.state.withLock { $0.denyWrites = true }
         await #expect(throws: TestKeychain.Denied.self) {
             try await keys.save("unsaved", for: "openai")
         }
-        #expect(try await keys.read(for: "openai") == "replacement")
-        backend.state.withLock { $0.denyWrites = false }
+        #expect(try keys.read(for: "openai") == "first")
+    }
+
+    @Test func removingTheKeyClearsItsCachedValue() async throws {
+        let backend = TestKeychain()
+        let keys = backend.makeStore()
+        try await keys.prepare(for: "openai").get()
         try await keys.save("", for: "openai")
-        #expect(try await keys.read(for: "openai") == "")
+        #expect(try keys.read(for: "openai") == "")
         #expect(backend.state.withLock { $0.items["openai"] } == nil)
-        await keys.prepare(for: "soniox")
-        #expect(try await keys.read(for: "soniox") == "other")
+    }
+
+    @Test func removingOneProviderPreservesTheOtherProvidersKey() async throws {
+        let backend = TestKeychain()
+        let keys = backend.makeStore()
+        try await keys.prepare(for: "soniox").get()
+        try await keys.save("", for: "openai")
+        #expect(try keys.read(for: "soniox") == "other")
+        #expect(backend.state.withLock { $0.items["soniox"] } == "other")
     }
 
     @Test func denialIsReusedUntilExplicitPreparationOrSave() async throws {
@@ -141,12 +152,12 @@ struct ProviderKeyTests {
         backend.state.withLock { $0.denyReads = true }
         let keys = backend.makeStore()
         await keys.prepare(for: "openai")
-        await #expect(throws: TestKeychain.Denied.self) { try await keys.read(for: "openai") }
+        #expect(throws: TestKeychain.Denied.self) { try keys.read(for: "openai") }
         backend.state.withLock { $0.denyReads = false }
-        await #expect(throws: TestKeychain.Denied.self) { try await keys.read(for: "openai") }
+        #expect(throws: TestKeychain.Denied.self) { try keys.read(for: "openai") }
         #expect(backend.state.withLock { $0.reads["openai"] } == 1)
         await keys.prepare(for: "openai")
-        #expect(try await keys.read(for: "openai") == "first")
+        #expect(try keys.read(for: "openai") == "first")
         #expect(backend.state.withLock { $0.reads["openai"] } == 2)
     }
 }
@@ -176,5 +187,14 @@ struct TestKeychain: Sendable {
                     $0.items[id] = key.isEmpty ? nil : key
                 }
             })
+    }
+}
+
+@MainActor
+extension DictationController {
+    func prepareTestInput() async {
+        let keys = TestKeychain().makeStore()
+        _ = await keys.prepare(for: settings.providerID)
+        startInput(keys: keys, preparedProvider: settings.providerID)
     }
 }

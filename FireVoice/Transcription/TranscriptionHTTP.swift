@@ -25,7 +25,10 @@ struct TranscriptionHTTP: Sendable {
         try await Self.checked(perform(request, nil))
     }
 
-    func upload(_ file: URL, fields: [(String, String)], request: URLRequest) async throws -> Data {
+    func upload(
+        _ file: URL, fields: [(String, String)], request: URLRequest,
+        beforeSend: (@Sendable () async throws -> Void)? = nil
+    ) async throws -> Data {
         let boundary = UUID().uuidString
         let manager = FileManager.default
         let body = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -61,6 +64,8 @@ struct TranscriptionHTTP: Sendable {
         var request = request
         request.setValue(
             "multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+        try Task.checkCancellation()
+        try await beforeSend?()
         return try await Self.checked(perform(request, body))
     }
 

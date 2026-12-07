@@ -4,7 +4,9 @@ enum OpenAIRealtime {
     static let sampleRate = 24_000
 
     static func configuration(_ options: TranscriptionOptions) throws -> String {
-        try options.validateOpenAIKeywords()
+        if let issue = options.terms.lazy.compactMap(termIssue(for:)).first {
+            throw DictationError("\(issue)")
+        }
         var transcription: [String: Any] = [
             "model": "gpt-live-transcribe", "languages": options.languages
         ]
@@ -43,7 +45,9 @@ struct OpenAIEvent: Decodable {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let event = try decoder.decode(Self.self, from: data)
         if event.type == "error" {
-            throw DictationError(event.error?.message ?? "OpenAI rejected the request.")
+            throw DictationError(
+                event.error?.message ?? "OpenAI rejected the request.",
+                historyMessage: "OpenAI rejected the live transcription request.")
         }
         return event
     }
@@ -70,7 +74,9 @@ struct OpenAITranscript {
             guard let text = event.transcript else { throw URLError(.cannotParseResponse) }
             items[id, default: Item()].result = .success(text)
         case "conversation.item.input_audio_transcription.failed":
-            let error = DictationError(event.error?.message ?? "OpenAI transcription failed.")
+            let error = DictationError(
+                event.error?.message ?? "OpenAI transcription failed.",
+                historyMessage: "OpenAI could not transcribe the audio.")
             items[id, default: Item()].result = .failure(error)
         case "input_audio_buffer.committed":
             committedID = id
@@ -92,14 +98,11 @@ struct OpenAITranscript {
     }
 }
 
-extension TranscriptionOptions {
-    func validateOpenAIKeywords() throws {
-        if let term = terms.first(where: {
-            $0.rangeOfCharacter(from: CharacterSet(charactersIn: "<>\r\n")) != nil
-        }) {
-            throw DictationError(
-                "Edit “\(term)” in Dictionary. OpenAI keywords cannot contain line breaks or angle brackets."
-            )
+extension OpenAIRealtime {
+    static func termIssue(for term: String) -> StaticString? {
+        guard term.rangeOfCharacter(from: CharacterSet(charactersIn: "<>\r\n")) != nil else {
+            return nil
         }
+        return "OpenAI dictionary terms cannot contain line breaks or angle brackets."
     }
 }

@@ -26,6 +26,7 @@ final class OnboardingFlow: ObservableObject {
     private let progressKey = "firstLaunchOnboarding.v1"
     private let controller: DictationController
     private let defaults: UserDefaults
+    private let clock: DictationClock
     private let keys: ProviderKey
     private let status: () -> PermissionStatus
     private(set) var promptingForKey = false
@@ -36,12 +37,13 @@ final class OnboardingFlow: ObservableObject {
 
     init(
         controller: DictationController, defaults: UserDefaults = .standard,
-        keys: ProviderKey = .shared,
+        keys: ProviderKey = .shared, clock: DictationClock = .continuous,
         status: @escaping () -> PermissionStatus = PermissionStatus.current
     ) {
         self.controller = controller
         self.defaults = defaults
         self.keys = keys
+        self.clock = clock
         self.status = status
         permissions = status()
         let progress = Progress(rawValue: defaults.integer(forKey: progressKey)) ?? .new
@@ -126,6 +128,26 @@ final class OnboardingFlow: ObservableObject {
     }
 
     private func loadKey(interactively: Bool) async {
+        do {
+            try await controller.settings.resolveTranscriptionDefaults(using: keys)
+        } catch {
+            guard interactively else {
+                busy = false
+                permissions = status()
+                requireKeyAction(error)
+                return
+            }
+            // The button still authorizes the current provider. Leave missing preferences
+            // unresolved so a later launch can retry without switching accounts mid-session.
+            controller.errors.record(source: "Keychain", error: error)
+        }
+        permissions = status()
+        if let missing = missingPermission {
+            busy = false
+            checkingLaunch = false
+            move(to: missing)
+            return
+        }
         let provider = controller.settings.providerID
         let result = await keys.prepare(for: provider, allowInteraction: interactively)
         busy = false
@@ -152,6 +174,7 @@ final class OnboardingFlow: ObservableObject {
     }
 
     private func requireKeyAction(_ error: Error, interactive: Bool = false) {
+        controller.errors.record(source: "Keychain", error: error)
         stopInput()
         needsKeyAction = true
         checkingLaunch = false
@@ -186,8 +209,8 @@ final class OnboardingFlow: ObservableObject {
             return
         }
         page = OnboardingPageState(step: previous, confirmed: true)
-        confirmation = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(520))
+        confirmation = Task { [weak self, clock] in
+            try? await clock.sleep(for: .milliseconds(520))
             guard !Task.isCancelled else { return }
             self?.page = OnboardingPageState(step: next)
         }

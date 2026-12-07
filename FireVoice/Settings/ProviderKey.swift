@@ -1,28 +1,38 @@
 import Foundation
 import Security
+import os
 
 actor ProviderKey {
     static let shared = ProviderKey(
         readItem: KeychainItem.read, writeItem: KeychainItem.save,
         silentRead: { try KeychainItem.readSilently(for: $0) },
-        revision: { try KeychainItem.revision(for: $0) })
+        revision: { try KeychainItem.revision(for: $0) },
+        containsItem: { try KeychainItem.exists(for: $0) })
     private let silentRead: @Sendable (String) throws -> String
     private let revision: @Sendable (String) throws -> KeychainRevision?
+    private let containsItem: @Sendable (String) throws -> Bool
     private var oneTimeReads: [String: KeychainRevision] = [:]
     private let readItem: @Sendable (String) throws -> String
     private let writeItem: @Sendable (String, String) throws -> Void
-    private var keys: [String: Result<String, Error>] = [:]
+    // The gesture handler only snapshots already prepared credentials. Keychain I/O stays on this actor.
+    private let keys = OSAllocatedUnfairLock(initialState: [String: Result<String, Error>]())
 
     init(
         readItem: @escaping @Sendable (String) throws -> String,
         writeItem: @escaping @Sendable (String, String) throws -> Void,
         silentRead: (@Sendable (String) throws -> String)? = nil,
-        revision: @escaping @Sendable (String) throws -> KeychainRevision? = { _ in nil }
+        revision: @escaping @Sendable (String) throws -> KeychainRevision? = { _ in nil },
+        containsItem: @escaping @Sendable (String) throws -> Bool = { _ in false }
     ) {
         self.revision = revision
+        self.containsItem = containsItem
         self.readItem = readItem
         self.silentRead = silentRead ?? readItem
         self.writeItem = writeItem
+    }
+
+    func hasOnlySonioxCredential() throws -> Bool {
+        try containsItem("soniox") && !containsItem("openai")
     }
 
     @discardableResult
@@ -33,7 +43,7 @@ actor ProviderKey {
         if allowInteraction, case .success(let key) = result, !key.isEmpty {
             rememberOneTimeRead(for: provider)
         }
-        keys[provider] = result
+        keys.withLock { $0[provider] = result }
         return result.map { _ in () }
     }
 
@@ -67,15 +77,15 @@ actor ProviderKey {
                 .contains(OSStatus(truncatingIfNeeded: error.code))
     }
 
-    func read(for provider: String) throws -> String {
-        try keys[provider]?.get() ?? ""
+    nonisolated func read(for provider: String) throws -> String {
+        try keys.withLock { try $0[provider]?.get() ?? "" }
     }
 
     func save(_ value: String, for provider: String) throws {
         let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
         try writeItem(key, provider)
         oneTimeReads[provider] = nil
-        keys[provider] = .success(key)
+        keys.withLock { $0[provider] = .success(key) }
         if !key.isEmpty { rememberOneTimeRead(for: provider) }
     }
 }

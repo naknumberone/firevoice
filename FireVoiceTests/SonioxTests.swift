@@ -4,6 +4,10 @@ import Testing
 @testable import FireVoice
 
 struct SonioxTests {
+    @MainActor @Test func recordedFileStopsAtFiveHoursOfMonoPCM() {
+        #expect(SonioxProvider().maxRecordingBytes == 576_000_044)
+    }
+
     @Test func revisionsReplaceOnlyTheDraft() throws {
         var transcript = SonioxTranscript()
         let first = Data(

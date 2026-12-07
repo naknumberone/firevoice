@@ -49,10 +49,13 @@ struct OpenAIRealtimeTests {
                 == .final("Подними PostgreSQL"))
     }
 
-    @Test func commitAcknowledgementCanFollowCompletionOrFailure() throws {
+    @Test func commitAcknowledgementCanFollowCompletion() throws {
         var transcript = OpenAITranscript()
         #expect(try transcript.consume(event("completed", "A", ["transcript": ""])) == nil)
         #expect(try transcript.consume(receipt("A")) == .final(""))
+    }
+
+    @Test func commitAcknowledgementCanFollowFailure() throws {
         var failed = OpenAITranscript()
         #expect(
             try failed.consume(event("failed", "B", ["error": ["message": "Model failed"]])) == nil)
