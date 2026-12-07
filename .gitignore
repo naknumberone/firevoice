@@ -21,3 +21,6 @@ DerivedData/
 *.p12
 *.mobileprovision
 *.provisionprofile
+
+# Local agent plans and specs
+/docs/superpowers/
