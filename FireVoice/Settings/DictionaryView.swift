@@ -11,7 +11,7 @@ struct DictionaryView: View {
     @State private var editor: EditorSelection?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        SettingsPage {
             HStack(spacing: 12) {
                 Text("Dictionary").font(.title.bold())
                 Spacer()
@@ -22,41 +22,38 @@ struct DictionaryView: View {
                 }
                 .buttonStyle(FireActionStyle())
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 6) {
-                        Text("Terms").font(.headline)
-                        Text(settings.terms.count, format: .number)
-                            .monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    if settings.terms.isEmpty {
-                        VStack(spacing: 12) {
-                            Image(systemName: "text.book.closed")
-                                .font(.system(size: 24, weight: .light))
-                                .foregroundStyle(FireAppearance.accent)
-                                .frame(width: 50, height: 50)
-                                .background(FireAppearance.selection, in: Circle())
-                                .accessibilityHidden(true)
-                            Text("No terms").foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 150)
-                        .fireSurface()
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(settings.terms, id: \.self) { term in
-                                TermRow(
-                                    term: term, issue: termIssue(term),
-                                    edit: { editor = EditorSelection(original: term) },
-                                    remove: { settings.removeTerm(term) })
-                                if term != settings.terms.last { Divider() }
-                            }
-                        }.fireSurface()
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("Terms").font(.headline)
+                    Text(settings.terms.count, format: .number)
+                        .monospacedDigit().foregroundStyle(.secondary)
                 }
-                .padding(1)
+                if settings.terms.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "text.book.closed")
+                            .font(.system(size: 24, weight: .light))
+                            .foregroundStyle(FireAppearance.accent)
+                            .frame(width: 50, height: 50)
+                            .background(FireAppearance.selection, in: Circle())
+                            .accessibilityHidden(true)
+                        Text("No terms").foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 150)
+                    .fireSurface()
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(settings.terms, id: \.self) { term in
+                            TermRow(
+                                term: term, issue: termIssue(term),
+                                edit: { editor = EditorSelection(original: term) },
+                                remove: { settings.removeTerm(term) })
+                            if term != settings.terms.last { Divider() }
+                        }
+                    }.fireSurface()
+                }
             }
+            .padding(1)
         }
-        .padding(26)
         .sheet(item: $editor) { selection in
             TermEditor(settings: settings, original: selection.original, termIssue: termIssue)
         }

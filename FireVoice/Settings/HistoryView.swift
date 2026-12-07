@@ -7,7 +7,7 @@ struct HistoryView: View {
     @StateObject private var playback = HistoryPlayback()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        SettingsPage {
             Text("History").font(.title.bold())
             if let message = store.storageError {
                 Label(message, systemImage: "exclamationmark.triangle")
@@ -28,24 +28,21 @@ struct HistoryView: View {
                     .fireSurface()
                 }
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 21) {
-                        ForEach(store.entries) { entry in
-                            HistoryRow(
-                                entry: entry, provider: providerName(entry.providerID),
-                                retrying: store.retrying.contains(entry.id), playback: playback,
-                                audioURL: store.audioURL(for: entry),
-                                retry: { await retry(entry) }, delete: { store.delete(entry) })
-                        }
-                        if store.hasOlder {
-                            Button("Show Older", action: store.loadOlder)
-                                .accessibilityIdentifier("history.older")
-                        }
-                    }.padding(1)
-                }
+                LazyVStack(spacing: 21) {
+                    ForEach(store.entries) { entry in
+                        HistoryRow(
+                            entry: entry, provider: providerName(entry.providerID),
+                            retrying: store.retrying.contains(entry.id), playback: playback,
+                            audioURL: store.audioURL(for: entry),
+                            retry: { await retry(entry) }, delete: { store.delete(entry) })
+                    }
+                    if store.hasOlder {
+                        Button("Show Older", action: store.loadOlder)
+                            .accessibilityIdentifier("history.older")
+                    }
+                }.padding(1)
             }
         }
-        .padding(26)
         .onDisappear { playback.stop() }
     }
 }

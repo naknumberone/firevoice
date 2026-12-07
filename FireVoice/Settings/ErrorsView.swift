@@ -6,7 +6,7 @@ struct ErrorsView: View {
 
     var body: some View {
         let entries = history.entries
-        VStack(alignment: .leading, spacing: 22) {
+        SettingsPage {
             Text("Errors").font(.title.bold())
             if history.storageUnavailable {
                 HStack(spacing: 12) {
@@ -32,39 +32,37 @@ struct ErrorsView: View {
                     .fireSurface()
                 }
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(entries) { entry in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Text(entry.source).font(.headline)
-                                    Spacer()
-                                    Text(
-                                        entry.timestamp.formatted(
-                                            date: .abbreviated, time: .standard)
-                                    )
-                                    .font(.caption).foregroundStyle(.secondary)
-                                    Button {
-                                        pasteboard.clearContents()
-                                        pasteboard.setString(entry.supportDetails, forType: .string)
-                                    } label: {
-                                        Image(systemName: "doc.on.doc")
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityIdentifier("errors.copy.\(entry.id)")
-                                    .help("Copy error details")
-                                    .accessibilityLabel("Copy error details")
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(entries) { entry in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(entry.source).font(.headline)
+                                Spacer()
+                                Text(
+                                    entry.timestamp.formatted(
+                                        date: .abbreviated, time: .standard)
+                                )
+                                .font(.caption).foregroundStyle(.secondary)
+                                Button {
+                                    pasteboard.clearContents()
+                                    pasteboard.setString(entry.supportDetails, forType: .string)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
                                 }
-                                Text(entry.message)
-                                    .accessibilityIdentifier("errors.message.\(entry.id)")
-                                    .fixedSize(horizontal: false, vertical: true)
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("errors.copy.\(entry.id)")
+                                .help("Copy error details")
+                                .accessibilityLabel("Copy error details")
                             }
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 16).padding(.vertical, 12)
-                            if entry.id != entries.last?.id { Divider() }
+                            Text(entry.message)
+                                .accessibilityIdentifier("errors.message.\(entry.id)")
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                    }.fireSurface().padding(1)
-                }
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        if entry.id != entries.last?.id { Divider() }
+                    }
+                }.fireSurface().padding(1)
                 if history.hasOlder || history.hasNewer {
                     HStack {
                         Button("Newer", action: history.loadNewer).disabled(!history.hasNewer)
@@ -75,6 +73,6 @@ struct ErrorsView: View {
                     }
                 }
             }
-        }.padding(26)
+        }
     }
 }

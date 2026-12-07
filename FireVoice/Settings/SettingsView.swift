@@ -85,6 +85,7 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .fireSurface(FireAppearance.page, radius: 16)
             .padding([.top, .bottom, .trailing], 8)
         }
@@ -95,42 +96,54 @@ struct SettingsView: View {
     }
 
     private var preferences: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        SettingsPage {
             Text("Settings").font(.title.bold())
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    SettingsCard("Keyboard") { ActivationPicker(settings: settings) }
-                    SettingsCard("Transcription") {
-                        HStack {
-                            Text("Provider")
-                            Spacer()
-                            Picker("Provider", selection: $settings.providerID) {
-                                ForEach(controller.providers, id: \.id) { provider in
-                                    Text(provider.name.description).tag(provider.id)
-                                }
-                            }.labelsHidden().fixedSize()
-                                .accessibilityIdentifier("dictation.provider")
-                        }.padding(14)
-                        Divider()
-                        HStack {
-                            Text("Live transcription")
-                            Spacer()
-                            Picker("Live transcription", selection: $settings.livePolicy) {
-                                ForEach(LivePolicy.allCases, id: \.self) { policy in
-                                    Text(policy.title).tag(policy)
-                                }
-                            }.labelsHidden().fixedSize()
-                        }.padding(14)
-                        Divider()
-                        ProviderCredentials(
-                            providerID: settings.providerID, save: controller.saveKey
-                        )
-                        .id(settings.providerID).padding(14)
-                    }
-                    AccessSettings()
-                }.padding(1)
+            VStack(alignment: .leading, spacing: 20) {
+                SettingsCard("Keyboard") { ActivationPicker(settings: settings) }
+                SettingsCard("Transcription") {
+                    HStack {
+                        Text("Provider")
+                        Spacer()
+                        Picker("Provider", selection: $settings.providerID) {
+                            ForEach(controller.providers, id: \.id) { provider in
+                                Text(provider.name.description).tag(provider.id)
+                            }
+                        }.labelsHidden().fixedSize()
+                            .accessibilityIdentifier("dictation.provider")
+                    }.padding(14)
+                    Divider()
+                    HStack {
+                        Text("Live transcription")
+                        Spacer()
+                        Picker("Live transcription", selection: $settings.livePolicy) {
+                            ForEach(LivePolicy.allCases, id: \.self) { policy in
+                                Text(policy.title).tag(policy)
+                            }
+                        }.labelsHidden().fixedSize()
+                    }.padding(14)
+                    Divider()
+                    ProviderCredentials(
+                        providerID: settings.providerID, save: controller.saveKey
+                    )
+                    .id(settings.providerID).padding(14)
+                }
+                AccessSettings()
+            }.padding(1)
+        }
+    }
+}
+
+struct SettingsPage<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                content
             }
-        }.padding(26)
+            .padding(26)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
