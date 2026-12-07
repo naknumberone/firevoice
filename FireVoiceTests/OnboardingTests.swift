@@ -34,6 +34,7 @@ struct OnboardingTests {
         setup.backend.state.withLock { $0.denyReads = true }
         await flow.accessKeychain()
         try #require(flow.step == .keychain && flow.message != nil)
+        #expect(setup.controller.errors.entries.map(\.source) == ["Keychain"])
         setup.backend.state.withLock { $0.denyReads = false }
         await flow.accessKeychain()
         try await waitFor { setup.controller.inputAvailable }
@@ -65,6 +66,23 @@ struct OnboardingTests {
         resumed.refresh()
         #expect(resumed.step == .keychain)
         #expect(setup.backend.state.withLock { $0.reads.isEmpty })
+    }
+
+    @Test(arguments: [errSecAuthFailed, errSecInteractionNotAllowed, errSecInteractionRequired])
+    func restartRequestsConsentWithoutRecordingAPasswordFailure(status: OSStatus) async throws {
+        let setup = try Setup()
+        defer { setup.controller.shutdown() }
+        setup.defaults.set(2, forKey: "firstLaunchOnboarding.v1")
+        let keys = ProviderKey(
+            readItem: { _ in "granted" }, writeItem: { _, _ in },
+            silentRead: { _ in throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) })
+        let flow = setup.makeFlow(keys: keys)
+        flow.refresh()
+        try await waitFor { flow.step == .keychain }
+        #expect(flow.message == nil)
+        await flow.accessKeychain()
+        #expect(flow.step == nil && setup.controller.inputAvailable)
+        #expect(setup.controller.errors.entries.isEmpty)
     }
 
     @Test func completedSetupSilentlyPreparesKeyOnRestart() async throws {

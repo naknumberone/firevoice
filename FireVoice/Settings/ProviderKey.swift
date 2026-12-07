@@ -70,7 +70,7 @@ actor ProviderKey {
         }
     }
 
-    private static func needsConsent(_ error: Error) -> Bool {
+    static func needsConsent(_ error: Error) -> Bool {
         let error = error as NSError
         return error.domain == NSOSStatusErrorDomain
             && [errSecAuthFailed, errSecInteractionNotAllowed, errSecInteractionRequired]

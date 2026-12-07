@@ -139,7 +139,10 @@ final class OnboardingFlow: ObservableObject {
             }
             // The button still authorizes the current provider. Leave missing preferences
             // unresolved so a later launch can retry without switching accounts mid-session.
-            controller.errors.record(source: "Keychain", error: error)
+            // Metadata lookup always runs without prompting, including on a button click.
+            if !ProviderKey.needsConsent(error) {
+                controller.errors.record(source: "Keychain", error: error)
+            }
         }
         permissions = status()
         if let missing = missingPermission {
@@ -174,20 +177,22 @@ final class OnboardingFlow: ObservableObject {
     }
 
     private func requireKeyAction(_ error: Error, interactive: Bool = false) {
-        controller.errors.record(source: "Keychain", error: error)
         stopInput()
         needsKeyAction = true
         checkingLaunch = false
         let error = error as NSError
-        switch (error.domain, OSStatus(truncatingIfNeeded: error.code)) {
-        case (NSOSStatusErrorDomain, errSecInteractionNotAllowed),
-            (NSOSStatusErrorDomain, errSecInteractionRequired),
-            (NSOSStatusErrorDomain, errSecAuthFailed) where !interactive:
+        let needsConsent = ProviderKey.needsConsent(error)
+        if !interactive && needsConsent {
             message = nil
-        case (NSOSStatusErrorDomain, errSecUserCanceled), (NSOSStatusErrorDomain, errSecAuthFailed):
-            message = "Access wasn’t granted. You can try again when you’re ready."
-        default:
-            message = "The keychain could not be read. " + error.localizedDescription
+        } else {
+            controller.errors.record(source: "Keychain", error: error)
+            let canceled =
+                error.domain == NSOSStatusErrorDomain && error.code == Int(errSecUserCanceled)
+            if needsConsent || canceled {
+                message = "Access wasn’t granted. You can try again when you’re ready."
+            } else {
+                message = "The keychain could not be read. " + error.localizedDescription
+            }
         }
         move(to: missingPermission ?? .keychain)
     }
