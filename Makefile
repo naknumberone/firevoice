@@ -1,4 +1,4 @@
-.PHONY: lint format dmg
+.PHONY: lint format dmg signed-dmg
 
 lint:
 	swiftlint lint --strict --cache-path DerivedData/SwiftLint FireVoice FireVoiceTests
@@ -9,3 +9,6 @@ format:
 
 dmg:
 	@bash scripts/build-dmg.sh
+
+signed-dmg:
+	@bash scripts/build-dmg.sh --developer-id

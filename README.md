@@ -12,11 +12,37 @@ Fire Voice is an open-source dictation app for macOS. Place your cursor in an em
 
 In **Dictation**, choose your activation key, select a provider, and decide whether text appears as you speak or after you finish. In **Dictionary**, add names and specialized terms to help the service recognize them.
 
+When the error indicator appears, open **Settings → Errors** to see what happened. Fire Voice keeps the history on this Mac, with the newest errors first. Entries include the time, source, and a diagnostic message. Audio, transcripts, and API keys are excluded.
+
 <p align="center">
   <a href="docs/images/dictation-settings.png">
     <img src="docs/images/dictation-settings.png" width="672" alt="Fire Voice dictation settings in dark mode, with Fn / Globe as the activation key and OpenAI as the transcription provider.">
   </a>
 </p>
+
+## Troubleshoot a failure
+
+In **Settings → Errors**, use the copy button beside the failure. If setup is blocked, **Errors…** on the setup screen opens the same history. The report includes the time, the app and macOS versions recorded at the time of the failure, and the diagnostic message. Dictation failures also include a random session ID so support can find the events for that attempt. You can review the copied text before sharing it.
+
+If Fire Voice reports an unconfirmed insertion, check the text field first. When a pending Paste may still read the clipboard, Fire Voice leaves the intended transcript there. Copying another item enables clipboard-based insertion again.
+
+Technical events go to the macOS unified log under the subsystem `local.firevoice.FireVoice`. To inspect recent errors and app launches, run this in Terminal:
+
+```sh
+/usr/bin/log show --last 15m --style compact --predicate 'subsystem == "local.firevoice.FireVoice"'
+```
+
+For a detailed local capture, start the following command, reproduce the problem, then press Control-C. It creates a private temporary file and prints its path. Review it before sharing.
+
+```sh
+firevoice_log=$(mktemp -t FireVoice-diagnostics)
+echo "$firevoice_log"
+/usr/bin/log stream --level debug --style compact --predicate 'subsystem == "local.firevoice.FireVoice"' > "$firevoice_log"
+```
+
+macOS manages technical log retention. Detailed keyboard, audio, provider and insertion events are available during a live capture. Fire Voice does not upload diagnostic reports. Older releases wrote `~/Library/Logs/FireVoice/dictation.log` and a rotated `.1` file. You can remove those files when you no longer need them.
+
+For a crash in a distributed build, use **Xcode → Window → Organizer → Crashes**. Keep the release archive and its matching dSYM files so stack frames can be resolved to source lines. [Apple’s crash reporting guide](https://developer.apple.com/documentation/xcode/acquiring-crash-reports-and-diagnostic-logs)
 
 ## Build and run
 
