@@ -14,6 +14,7 @@ struct OpenAIProvider: TranscriptionProvider {
     let id = "openai"
     let name: StaticString = "OpenAI"
     let sampleRate = Double(OpenAIRealtime.sampleRate)
+    let minimumFileDuration: TimeInterval = 0.1
     let maxRecordingBytes: Int? = 25_000_000
 
     func termIssue(for term: String) -> StaticString? { OpenAIRealtime.termIssue(for: term) }

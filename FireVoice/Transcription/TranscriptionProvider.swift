@@ -31,6 +31,7 @@ protocol TranscriptionProvider {
     var id: String { get }
     var name: StaticString { get }
     var sampleRate: Double { get }
+    var minimumFileDuration: TimeInterval { get }
     var maxRecordingBytes: Int? { get }
     func termIssue(for term: String) -> StaticString?
     func resumePendingCleanup(key: @Sendable () async throws -> String) async
@@ -39,6 +40,7 @@ protocol TranscriptionProvider {
 }
 
 extension TranscriptionProvider {
+    var minimumFileDuration: TimeInterval { 0 }
     var maxRecordingBytes: Int? { nil }
     func termIssue(for term: String) -> StaticString? { nil }
     func resumePendingCleanup(key: @Sendable () async throws -> String) async {}
@@ -52,16 +54,29 @@ protocol TranscriptionSession: AnyObject {
     func cancel()
 }
 
-struct DictationError: LocalizedError {
-    let errorDescription: String?
-    let historyMessage: DiagnosticMessage
+enum DictationError: LocalizedError {
+    case noSpeech
+    case message(String, historyMessage: DiagnosticMessage)
+
+    var errorDescription: String? {
+        switch self {
+        case .noSpeech: historyMessage.text
+        case .message(let description, _): description
+        }
+    }
+
+    var historyMessage: DiagnosticMessage {
+        switch self {
+        case .noSpeech: "No speech was recognized."
+        case .message(_, let diagnostic): diagnostic
+        }
+    }
 
     init(_ message: DiagnosticMessage) {
         self.init(message.text, historyMessage: message)
     }
 
     init(_ message: String, historyMessage: DiagnosticMessage) {
-        errorDescription = message
-        self.historyMessage = historyMessage
+        self = .message(message, historyMessage: historyMessage)
     }
 }

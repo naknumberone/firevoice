@@ -13,17 +13,20 @@ final class TranscriptionRun {
     struct Input {
         let sampleRate: Double
         let maxFileBytes: Int?
+        let minimumFileDuration: TimeInterval
         let transcribe: (@MainActor (URL) async throws -> String)?
 
         static func live(sampleRate: Double) -> Self {
-            Self(sampleRate: sampleRate, maxFileBytes: nil, transcribe: nil)
+            Self(sampleRate: sampleRate, maxFileBytes: nil, minimumFileDuration: 0, transcribe: nil)
         }
 
         static func recorded(
-            sampleRate: Double, maxFileBytes: Int? = nil,
+            sampleRate: Double, maxFileBytes: Int? = nil, minimumFileDuration: TimeInterval = 0,
             transcribe: @escaping @MainActor (URL) async throws -> String
         ) -> Self {
-            Self(sampleRate: sampleRate, maxFileBytes: maxFileBytes, transcribe: transcribe)
+            Self(
+                sampleRate: sampleRate, maxFileBytes: maxFileBytes,
+                minimumFileDuration: minimumFileDuration, transcribe: transcribe)
         }
     }
 
@@ -122,9 +125,13 @@ final class TranscriptionRun {
         } else if live {
             startReplay(recording, connect: connect)
         } else if let transcribe = input.transcribe {
+            guard duration > 0, duration >= input.minimumFileDuration else {
+                finishSuccessfully("")
+                return
+            }
             setDeadline("Recorded transcription timed out.", after: Self.recordedTimeout)
             do {
-                let text = contents.duration > 0 ? try await transcribe(contents.uploadURL) : ""
+                let text = try await transcribe(contents.uploadURL)
                 deliver(text)
             } catch { providerFailed(error) }
         }
@@ -167,9 +174,13 @@ final class TranscriptionRun {
         if text.allSatisfy(\.isWhitespace), case .finalized(_, let contents) = recording,
             contents.containsSignal
         {
-            providerFailed(DictationError("No speech was recognized."))
+            providerFailed(DictationError.noSpeech)
             return
         }
+        finishSuccessfully(text)
+    }
+
+    private func finishSuccessfully(_ text: String) {
         cancel()
         update(.final(text))
     }

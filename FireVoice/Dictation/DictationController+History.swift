@@ -50,6 +50,9 @@ extension DictationController {
                         try await provider.start(key: key, options: options)
                     }
                 }
+                guard entry.duration >= provider.minimumFileDuration else {
+                    throw DictationError("The recording is too short to transcribe.")
+                }
                 return try await provider.transcribe(file: file, key: key, options: options)
             }
             return try await withThrowingTaskGroup(of: String.self) { group in

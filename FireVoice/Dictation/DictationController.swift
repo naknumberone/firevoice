@@ -254,7 +254,7 @@ final class DictationController {
         if candidate == nil { keyboard.reset() }
         errors.record(
             source: current?.provider.name ?? "Dictation", error: error, session: current?.id)
-        panel.show(.error(accessibilityLabel: error.localizedDescription))
+        panel.handleFailure(error)
     }
 
     private func cancelActive() {

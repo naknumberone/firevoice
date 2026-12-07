@@ -8,13 +8,17 @@ import os
 struct RecordedProviderTests {
     private let options = TranscriptionOptions(languages: ["ru", "en"], terms: ["SwiftUI"])
 
-    @Test func freshInstallInsertsOpenAITranscriptAfterKeyRelease() async throws {
+    @Test(arguments: [2_399, 2_400])
+    func freshInstallSubmitsOpenAIRecordingsFrom100Milliseconds(sampleCount: Int) async throws {
         let settings = VoiceSettings(
             defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
         let field = PasteSpy()
-        let microphone = StubMicrophone {}
+        let panel = SilentPanel()
+        let microphone = StubMicrophone(initialPCM: Data(repeating: 1, count: sampleCount * 2)) {}
+        let uploads = OSAllocatedUnfairLock(initialState: 0)
         let http = TranscriptionHTTP { request, _ in
-            try response(to: request, json: #"{"text":"готово"}"#)
+            uploads.withLock { $0 += 1 }
+            return try response(to: request, json: #"{"text":"готово"}"#)
         }
         let provider = OpenAIProvider(
             socket: { _ in
@@ -23,17 +27,48 @@ struct RecordedProviderTests {
             }, http: http)
         let controller = DictationController(
             settings: settings, providers: [provider],
-            panel: SilentPanel(), microphone: { microphone }, secureInput: { false },
+            panel: panel, microphone: { microphone }, secureInput: { false },
             insertion: { field.insertion })
         defer { controller.shutdown() }
         await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
-        microphone.output.continuation.yield(Data([1, 2, 3, 4]))
+        try #require(panel.isVisible)
         #expect(field.phrases.isEmpty)
         controller.handle(.finish)
-        try await waitFor { field.phrases.last == "готово" }
-        #expect(field.phrases.count == 1)
+        try await waitFor { !panel.isVisible }
+        let shouldSubmit = sampleCount == 2_400
+        #expect(uploads.withLock { $0 } == (shouldSubmit ? 1 : 0))
+        #expect(field.phrases == (shouldSubmit ? ["готово"] : []))
+        #expect(controller.history.entries.count == (shouldSubmit ? 1 : 0))
+        #expect(controller.errors.entries.isEmpty)
+    }
+
+    @Test func retryOfShortOpenAIRecordingKeepsAudioAndReportsReasonLocally() async throws {
+        let provider = OpenAIProvider(
+            http: TranscriptionHTTP { _, _ in
+                Issue.record("A recording below the upload minimum reached OpenAI.")
+                throw URLError(.badServerResponse)
+            })
+        let settings = VoiceSettings(
+            defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        let controller = DictationController(
+            settings: settings, providers: [provider], panel: SilentPanel(),
+            microphone: { StubMicrophone {} })
+        defer { controller.shutdown() }
+        await controller.prepareTestInput()
+        let audio = try WaveRecording(sampleRate: provider.sampleRate)
+        try await audio.append(Data(count: 2_048 * MemoryLayout<Int16>.size))
+        let contents = try await audio.finish()
+        let entry = HistoryEntry(
+            id: UUID(), date: .now, duration: contents.duration, providerID: provider.id,
+            languages: ["ru"], terms: [], message: "HTTP 400")
+        try controller.history.save(entry, audio: audio.url)
+        await controller.retryHistory(entry)
+        let saved = try #require(controller.history.entries.first)
+        #expect(saved.message.contains("too short"))
+        #expect(
+            FileManager.default.fileExists(atPath: controller.history.audioURL(for: saved).path))
     }
 
     @Test(arguments: [("wav", "audio/wav"), ("m4a", "audio/mp4")])

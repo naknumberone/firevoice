@@ -22,6 +22,16 @@ protocol DictationPresenting: AnyObject {
     func hide()
 }
 
+extension DictationPresenting {
+    func handleFailure(_ error: Error) {
+        if case DictationError.noSpeech = error {
+            hide()
+        } else {
+            show(.error(accessibilityLabel: error.localizedDescription))
+        }
+    }
+}
+
 @MainActor
 final class DictationPanel: DictationPresenting {
     private lazy var surface = TranscriptSurface(frame: .zero)

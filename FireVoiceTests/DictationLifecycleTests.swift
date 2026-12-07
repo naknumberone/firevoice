@@ -210,6 +210,29 @@ struct DictationLifecycleTests {
         #expect(field.phrases.last == "finished")
     }
 
+    @Test func roomNoiseWithAnEmptyTranscriptClosesThePanelQuietly() async throws {
+        let settings = try isolatedSettings()
+        settings.livePolicy = .never
+        let provider = StubProvider(sessions: [])
+        provider.transcribeFile = { _, _ in " " }
+        let panel = SilentPanel()
+        let field = PasteSpy()
+        let controller = DictationController(
+            settings: settings, providers: [provider], panel: panel,
+            microphone: { StubMicrophone(initialPCM: Data([1, 0, 0, 0])) {} },
+            secureInput: { false }, insertion: { field.insertion })
+        defer { controller.shutdown() }
+        await controller.prepareTestInput()
+        controller.handle(.arm)
+        controller.handle(.hold)
+        controller.handle(.finish)
+
+        try await waitFor { !controller.errors.entries.isEmpty }
+        #expect(!panel.isVisible)
+        if case .error = panel.content { Issue.record("The no-speech result showed an error icon") }
+        #expect(field.phrases.isEmpty)
+    }
+
 }
 
 extension DictationLifecycleTests {

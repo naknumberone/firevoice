@@ -79,6 +79,7 @@ final class DictationAttempt {
         } else {
             input = .recorded(
                 sampleRate: provider.sampleRate, maxFileBytes: provider.maxRecordingBytes,
+                minimumFileDuration: provider.minimumFileDuration,
                 transcribe: { [provider, apiKey, options] file in
                     try await provider.transcribe(file: file, key: apiKey, options: options)
                 })
