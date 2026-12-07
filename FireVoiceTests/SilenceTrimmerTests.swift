@@ -17,7 +17,7 @@ struct SilenceTrimmerTests {
     @Test(arguments: [16_000, 24_000])
     func preservesQuietWordsAfterAClickAndShortensRoomNoise(rate: Int) throws {
         let model = SpeechModel(model: try SpeechModel.load())
-        let word = try quietPhrase(rate: rate)
+        let word = pcm(samples: try quietPhrase(rate: rate, level: 160))
         let click = pcm(samples: [.max])
         var random: UInt32 = 123456
         let noise = pcm(
@@ -35,6 +35,22 @@ struct SilenceTrimmerTests {
         #expect(upload.range(of: voiced, in: one.upperBound..<upload.endIndex) != nil)
         // Allow uncertain windows near the words while requiring at least half the noise to be removed.
         #expect(input.count - upload.count >= noise.count / 2)
+    }
+
+    @Test(arguments: [16_000, 24_000])
+    func preservesQuietWordsOnAMicrophoneWithDCOffset(rate: Int) throws {
+        let model = SpeechModel(model: try SpeechModel.load())
+        let phrase = try quietPhrase(rate: rate, level: 100)
+        let start = try #require(phrase.firstIndex(where: { $0 != 0 }))
+        let end = try #require(phrase.lastIndex(where: { $0 != 0 }))
+        let offset: Int16 = 1100
+        let room = pcm(samples: Array(repeating: offset, count: 3 * rate))
+        let word = pcm(samples: phrase.map { $0 + offset })
+        let input = room + word + room
+        let upload = filtered(input, rate: rate, model: model)
+
+        #expect(upload.range(of: pcm(samples: phrase[start...end].map { $0 + offset })) != nil)
+        #expect(input.count - upload.count >= room.count)
     }
 
     @Test func keepsBothSidesOfLongPausesAndFlushesThePartialFrameAtTheEnd() {
@@ -59,7 +75,7 @@ struct SilenceTrimmerTests {
     }
 
     // Synthetic Russian speech: “Марина, перенеси встречу на половину третьего.”
-    private func quietPhrase(rate: Int) throws -> Data {
+    private func quietPhrase(rate: Int, level: Int) throws -> [Int16] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appending(path: "Fixtures/marina-8khz.wav")
         let file = try AVAudioFile(
@@ -73,10 +89,9 @@ struct SilenceTrimmerTests {
                 start: try #require(buffer.int16ChannelData?.pointee),
                 count: Int(buffer.frameLength)))
         let peak = try #require(samples.map { abs(Int($0)) }.max())
-        return pcm(
-            samples: samples.flatMap { sample in
-                Array(repeating: Int16(Int(sample) * 160 / peak), count: rate / 8_000)
-            })
+        return samples.flatMap { sample in
+            Array(repeating: Int16(Int(sample) * level / peak), count: rate / 8_000)
+        }
     }
 
     private func pcm(samples: [Int16]) -> Data {

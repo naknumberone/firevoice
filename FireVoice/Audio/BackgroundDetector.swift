@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import CoreML
 
 /// One model per process, with independent recurrent state for each recording.
@@ -98,18 +99,27 @@ final class BackgroundDetector {
         } else {
             audio.update(from: audio + Self.samples, count: Self.context)
         }
+        // A microphone's DC offset can dwarf quiet speech. Center only the analysis copy.
+        let count = vDSP_Length(Self.samples)
+        var mean: Float = 0
+        vDSP_meanv(floats, 1, &mean, count)
+        var shift = -mean
+        vDSP_vsadd(floats, 1, &shift, floats, 1, count)
         var peak: Float = 0
-        for index in 0..<Self.samples { peak = max(peak, abs(floats[index])) }
+        vDSP_maxmgv(floats, 1, &peak, count)
         // Digital silence is certain. Keep prominent audio without running the network.
-        if peak == 0 || peak >= 0.125 {
+        if (peak == 0 && mean == 0) || peak >= 0.125 {
             hidden = nil
             cell = nil
             return peak == 0 && !block.contains(where: { $0 != 0 })
         }
         // Only amplify the analysis copy. Restore enough level for faint words without clipping.
-        let gain: Float = min(256, max(1, 0.03 / max(peak, 0.0001)))
-        for index in 0..<Self.samples { audio[Self.context + index] = floats[index] * gain }
+        var gain: Float = min(256, max(1, 0.03 / max(peak, 0.0001)))
+        vDSP_vsmul(floats, 1, &gain, audio + Self.context, 1, count)
+        return modelPredictsBackground()
+    }
 
+    private func modelPredictsBackground() -> Bool {
         guard
             let features = try? MLDictionaryFeatureProvider(dictionary: [
                 "audio_input": input, "hidden_state": hidden ?? zeroState,
