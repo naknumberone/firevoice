@@ -1,81 +1,78 @@
 import Foundation
 
-/// Shortens sustained low-level PCM in the upload while retaining both edges of a pause.
+/// Only removes audio from the upload. The recovery WAV retains every sample.
 struct SilenceTrimmer {
-    // At 20 ms per frame, retain 240 ms before the cut and 260 ms after it.
-    private static let leadingFrames = 12
-    private static let trailingFrames = 13
-    private static let pauseFrames = 75
+    private let detector: BackgroundDetector?
+    private let blockBytes: Int
+    private let maxPauseBytes: Int
+    private let edgeBytes: Int
+    private var block = Data()
+    private var pauseBytes = 0
+    private var held = Data()
 
-    private let frameBytes: Int
-    private var frame = Data()
-    private var quietFrames = 0
-    private var held: [Data] = []
-    private var referencePeak = 0
-
-    init(sampleRate: Double) {
-        frameBytes = max(1, Int((sampleRate / 50).rounded())) * MemoryLayout<Int16>.size
+    init(sampleRate: Double, model: SpeechModel = .shared) {
+        detector = BackgroundDetector(sampleRate: sampleRate, model: model)
+        blockBytes = Int((sampleRate * 0.256).rounded()) * 2
+        maxPauseBytes = Int(sampleRate * 1.5) * 2
+        edgeBytes = Int(sampleRate * 0.25) * 2
     }
 
     mutating func process(_ pcm: Data) -> Data {
         var output = Data()
         var index = pcm.startIndex
         while index < pcm.endIndex {
-            let count = min(frameBytes - frame.count, pcm.endIndex - index)
-            frame.append(pcm[index..<(index + count)])
+            let count = min(blockBytes - block.count, pcm.endIndex - index)
+            block.append(pcm[index..<(index + count)])
             index += count
-            guard frame.count == frameBytes else { continue }
-
-            if isQuiet(frame) {
-                quietFrames += 1
-                if quietFrames <= Self.leadingFrames {
-                    output.append(frame)
-                } else {
-                    held.append(frame)
-                    if quietFrames > Self.pauseFrames {
-                        held.removeFirst(held.count - Self.trailingFrames)
-                    }
-                }
+            guard block.count == blockBytes else { continue }
+            if detector?.isBackground(block) == true {
+                appendPause(block, to: &output)
             } else {
-                flushHeld(into: &output)
-                output.append(frame)
+                preserveSignal(block, in: &output)
             }
-            frame.removeAll(keepingCapacity: true)
+            block.removeAll(keepingCapacity: true)
         }
         return output
     }
 
     mutating func finish() -> Data {
         var output = Data()
-        flushHeld(into: &output)
-        output.append(frame)
-        frame.removeAll()
+        // The last partial block may contain the end of a word. Finalization needs no inference.
+        preserveSignal(block, in: &output)
+        flushPause(into: &output)
+        block.removeAll()
         return output
     }
 
-    private mutating func flushHeld(into output: inout Data) {
-        for quiet in held { output.append(quiet) }
-        held.removeAll(keepingCapacity: true)
-        quietFrames = 0
+    private mutating func preserveSignal(_ pcm: Data, in output: inout Data) {
+        // Even a speech-positive (or unclassified) block can start or end in digital silence.
+        guard let first = pcm.firstIndex(where: { $0 != 0 }),
+            let last = pcm.lastIndex(where: { $0 != 0 })
+        else {
+            appendPause(pcm, to: &output)
+            return
+        }
+        let start = first - (first - pcm.startIndex) % 2
+        let end = last - (last - pcm.startIndex) % 2 + 2
+        appendPause(pcm[..<start], to: &output)
+        flushPause(into: &output)
+        output.append(pcm[start..<end])
+        appendPause(pcm[end...], to: &output)
     }
 
-    private mutating func isQuiet(_ pcm: Data) -> Bool {
-        // Require both low RMS (at most -50 dBFS) and low peaks. On a quiet mic
-        // lower the threshold further, relative to the strongest recent signal.
-        let rmsLimit = min(104, max(4, referencePeak / 100))
-        var peak = 0
-        var energy = 0
-        pcm.withUnsafeBytes { bytes in
-            for offset in stride(from: 0, to: bytes.count, by: 2) {
-                let sample = Int(bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))
-                peak = max(peak, abs(sample))
-                energy += sample * sample
-            }
+    private mutating func appendPause(_ pcm: Data, to output: inout Data) {
+        let leading = min(pcm.count, max(0, edgeBytes - pauseBytes))
+        output.append(pcm.prefix(leading))
+        held.append(pcm.dropFirst(leading))
+        pauseBytes += pcm.count
+        if pauseBytes > maxPauseBytes && held.count > edgeBytes {
+            held = Data(held.suffix(edgeBytes))
         }
-        let quiet = peak <= 2 * rmsLimit && energy <= rmsLimit * rmsLimit * (pcm.count / 2)
-        if !quiet {
-            referencePeak = max(peak, referencePeak - max(1, referencePeak / 200))
-        }
-        return quiet
+    }
+
+    private mutating func flushPause(into output: inout Data) {
+        output.append(held)
+        held.removeAll(keepingCapacity: true)
+        pauseBytes = 0
     }
 }
