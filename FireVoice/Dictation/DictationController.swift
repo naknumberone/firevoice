@@ -14,10 +14,9 @@ final class DictationController {
     private let makeMicrophone: () -> any MicrophoneInput
     let trace: DictationTrace
     private let secureInput: () -> Bool
-    private let captureInsertion: (DictationTrace) -> TextInsertion?
+    private let captureInsertion: () throws -> TextInsertion?
     private var candidate: DictationAttempt?
     private var attempt: DictationAttempt?
-    private(set) var recoverableText = ""
     lazy var keyboard = ActivationMonitor(
         settings: settings, trace: trace, secureInput: secureInput,
         canDismiss: { [weak self] in self?.attempt != nil || self?.panel.isVisible == true },
@@ -56,10 +55,7 @@ final class DictationController {
         microphone: @escaping () -> any MicrophoneInput = { MicrophoneCapture() },
         secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
         trace: DictationTrace = .standard,
-        insertion: @escaping (DictationTrace) -> TextInsertion? = { trace in
-            guard let field = AccessibilityDestination(trace: trace) else { return nil }
-            return TextInsertion(destination: field, trace: trace)
-        }
+        insertion: @escaping () throws -> TextInsertion? = { try .capture() }
     ) {
         self.trace = trace
         self.settings = settings
@@ -125,16 +121,9 @@ final class DictationController {
             input: makeMicrophone(), trace: trace)
         current.trace.record("attempt.armed provider=\(provider.name)")
         candidate = current
-        current.insertion = captureInsertion(current.trace)
-        guard permitsCapture() else { return }
-        guard current.insertion != nil else {
-            current.trace.record("target.unavailable")
-            current.captureError = SourcedFailure(
-                "Text insertion", DictationError("Could not access the focused text field."))
-            return
-        }
-        current.trace.record("target.captured")
         do {
+            current.insertion = try captureInsertion()
+            guard permitsCapture() else { return }
             try current.startCapture(key: keys?.read(for: provider.id))
             current.trace.record("audio.started")
         } catch {
@@ -146,7 +135,6 @@ final class DictationController {
     private func activate(handsFree: Bool) {
         guard permitsCapture() else { return }
         if let candidate {
-            if let previous = attempt?.insertion { candidate.followFinalEdit(by: previous) }
             cancelActive()
             attempt = candidate
             self.candidate = nil
@@ -212,30 +200,25 @@ final class DictationController {
         }
         attempt.preview = text
         present(attempt)
-        if attempt.handsFree { attempt.insertion?.preview(text) }
     }
 
     private func complete(_ text: String) {
         guard let current = attempt else { return }
-        recoverableText = text
         current.delivery = Task { [weak self, weak current] in
             guard let self, let current, attempt === current else { return }
-            let inserted = await current.insertion?.finish(text) == true
-            if inserted, let previous = current.insertion {
-                candidate?.followFinalEdit(by: previous)
-                if attempt !== current { attempt?.followFinalEdit(by: previous) }
+            if !text.allSatisfy(\.isWhitespace) {
+                let submitted = await current.insertion?.paste(text) == true
+                guard attempt === current else { return }
+                if !submitted {
+                    errors.record(
+                        source: "Text insertion",
+                        message: "Could not send Paste to the original window.", session: current.id
+                    )
+                }
+                current.trace.record(
+                    submitted ? "delivery.pasteSent" : "delivery.notSent", level: .info)
             }
-            guard attempt === current else { return }
             attempt = nil
-            if !inserted, !text.allSatisfy(\.isWhitespace) {
-                errors.record(
-                    source: "Text insertion",
-                    message:
-                        "Insertion unconfirmed. Check the text field before using Copy Last Transcript.",
-                    session: current.id)
-            }
-            current.trace.record(
-                inserted ? "delivery.inserted" : "delivery.unconfirmed", level: .info)
             panel.hide()
             current.trace.record("panel.hidden")
             prepareWhenIdle()
@@ -249,9 +232,6 @@ final class DictationController {
         attempt = nil
         current?.cancel()
         if candidate == nil { keyboard.reset() }
-        if let draft = current?.preview, !draft.isEmpty {
-            recoverableText = draft
-        }
         errors.record(
             source: current?.provider.name ?? "Dictation", error: error, session: current?.id)
         panel.show(.error(accessibilityLabel: error.localizedDescription))
@@ -261,7 +241,6 @@ final class DictationController {
         guard let current = attempt else { return }
         attempt = nil
         current.trace.record("attempt.cancelled")
-        if current.delivery == nil, !current.preview.isEmpty { recoverableText = current.preview }
         current.cancel()
         if current.run != nil { panel.hide() }
     }
@@ -390,9 +369,7 @@ extension DictationController {
         guard inputAvailable,
             ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         else { return }
-        if permitsCapture() {
-            AccessibilityDestination.prepare(NSWorkspace.shared.frontmostApplication)
-        }
+        _ = permitsCapture()
         if keyboard.mode != .active { refreshKeyboard() }
     }
 }

@@ -42,7 +42,7 @@ struct ProviderKeyTests {
             settings: settings,
             microphone: { StubMicrophone { Issue.record("Started microphone") } },
             secureInput: { false }, trace: log.trace,
-            insertion: { _ in
+            insertion: {
                 captures += 1
                 return nil
             })

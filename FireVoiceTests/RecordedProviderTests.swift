@@ -11,7 +11,7 @@ struct RecordedProviderTests {
     @Test func freshInstallInsertsOpenAITranscriptAfterKeyRelease() async throws {
         let settings = VoiceSettings(
             defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
-        let field = FakeDestination()
+        let field = PasteSpy()
         let microphone = StubMicrophone {}
         let http = TranscriptionHTTP { request, _ in
             try response(to: request, json: #"{"text":"готово"}"#)
@@ -24,16 +24,16 @@ struct RecordedProviderTests {
         let controller = DictationController(
             settings: settings, providers: [provider],
             panel: SilentPanel(), microphone: { microphone }, secureInput: { false },
-            insertion: { _ in TextInsertion(destination: field) })
+            insertion: { field.insertion })
         defer { controller.shutdown() }
         await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
         microphone.output.continuation.yield(Data([1, 2, 3, 4]))
-        #expect(field.writes == 0)
+        #expect(field.phrases.isEmpty)
         controller.handle(.finish)
-        try await waitFor { field.state?.value == "готово" }
-        #expect(field.writes == 1)
+        try await waitFor { field.phrases.last == "готово" }
+        #expect(field.phrases.count == 1)
     }
 
     @Test func openAIUploadsOneCompletedRecordingWithBothLanguagesAndDictionary() async throws {

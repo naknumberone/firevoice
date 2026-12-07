@@ -1,24 +1,22 @@
 import AppKit
 
 @MainActor
-struct PasteboardSwap {
-    private nonisolated static let pendingType = NSPasteboard.PasteboardType(
-        "local.firevoice.pending-paste")
+final class PasteboardSwap {
+    private static var pending: [NSPasteboard.Name: PasteboardSwap] = [:]
     private let board: NSPasteboard
     private let previous: [NSPasteboardItem]
     private let changeCount: Int
+    private let contents: PasteContents
 
     init?(
-        _ text: String, board: NSPasteboard = .general, clock: DictationClock = .continuous,
+        _ text: String, board: NSPasteboard = .general,
         canReplace: () -> Bool = { true }
     ) async {
-        // The marker stays with the transcript if an editor stalls or Fire Voice exits.
-        let deadline = clock.now() + .milliseconds(500)
-        while board.types?.contains(Self.pendingType) == true {
-            guard clock.now() < deadline else { return nil }
-            do { try await clock.sleep(min(deadline, clock.now() + .milliseconds(15))) } catch {
-                return nil
-            }
+        // A queued ⌘V in another app must never receive the next transcript.
+        let deadline = ContinuousClock.now + .seconds(1)
+        while let prior = Self.pending[board.name], prior.ownsClipboard {
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return nil }
+            do { try await Task.sleep(for: .milliseconds(15)) } catch { return nil }
         }
         let originalCount = board.changeCount
         guard !Task.isCancelled,
@@ -27,10 +25,9 @@ struct PasteboardSwap {
         else { return nil }
         self.board = board
         previous = items
+        contents = PasteContents(text)
         let item = NSPasteboardItem()
-        guard item.setString(text, forType: .string),
-            item.setData(Data(), forType: Self.pendingType)
-        else { return nil }
+        guard item.setDataProvider(contents, forTypes: [.string]) else { return nil }
         let ownedCount = board.prepareForNewContents(with: .currentHostOnly)
         guard board.writeObjects([item]) else {
             if board.changeCount == ownedCount, !items.isEmpty { board.writeObjects(items) }
@@ -38,6 +35,7 @@ struct PasteboardSwap {
         }
         guard board.changeCount == ownedCount else { return nil }
         changeCount = ownedCount
+        Self.pending[board.name] = self
     }
 
     @concurrent
@@ -49,7 +47,6 @@ struct PasteboardSwap {
         var items: [NSPasteboardItem] = []
         guard let originals = board.pasteboardItems else { return nil }
         for item in originals {
-            guard !item.types.contains(Self.pendingType) else { return nil }
             let copy = NSPasteboardItem()
             for type in item.types {
                 guard !Task.isCancelled, let data = item.data(forType: type),
@@ -66,9 +63,44 @@ struct PasteboardSwap {
 
     var ownsClipboard: Bool { board.changeCount == changeCount }
 
+    func restoreAfterPaste() {
+        // Keyboard delivery is asynchronous. Let a slow editor request the string
+        // before restoring the board, even if the recording has already ended.
+        contents.onRead = { [weak self] in
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                self?.restore()
+            }
+        }
+    }
+
     func restore() {
+        guard Self.pending[board.name] === self else { return }
+        Self.pending[board.name] = nil
         guard ownsClipboard else { return }
         board.prepareForNewContents(with: .currentHostOnly)
         if !previous.isEmpty { board.writeObjects(previous) }
+    }
+}
+
+@MainActor
+private final class PasteContents: NSObject, NSPasteboardItemDataProvider {
+    private let text: String
+    private var wasRead = false
+    var onRead: (() -> Void)? {
+        didSet { if wasRead { onRead?() } }
+    }
+
+    init(_ text: String) { self.text = text }
+
+    func pasteboard(
+        _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+        provideDataForType type: NSPasteboard.PasteboardType
+    ) {
+        item.setString(text, forType: type)
+        Task { @MainActor in
+            wasRead = true
+            onRead?()
+        }
     }
 }

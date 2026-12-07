@@ -62,13 +62,6 @@ final class DictationAttempt {
         delivery?.cancel()
     }
 
-    func followFinalEdit(by previous: TextInsertion) {
-        guard let insertion, insertion.followFinalEdit(by: previous),
-            handsFree, !stopping, hasShownWords
-        else { return }
-        insertion.preview(preview)
-    }
-
     func transcribe(_ audio: AsyncThrowingStream<Data, Error>, with run: TranscriptionRun) {
         self.run = run
         let input: TranscriptionRun.Input

@@ -17,7 +17,7 @@ struct DictationPreparationTests {
         let panel = SilentPanel()
         let controller = DictationController(
             settings: settings, panel: panel, microphone: { microphone }, secureInput: { false },
-            insertion: { _ in TextInsertion(destination: FakeDestination()) })
+            insertion: { PasteSpy().insertion })
         controller.startInput(keys: keys, preparedProvider: "openai")
         controller.handle(.arm)
         #expect(!panel.isVisible)
@@ -42,7 +42,7 @@ struct DictationPreparationTests {
             panel: SilentPanel(),
             microphone: { StubMicrophone { throw CocoaError(.fileReadNoPermission) } },
             secureInput: { false },
-            insertion: { _ in TextInsertion(destination: FakeDestination()) })
+            insertion: { PasteSpy().insertion })
         await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
@@ -56,7 +56,7 @@ struct DictationPreparationTests {
             settings: try DictationLifecycleTests().isolatedSettings(),
             providers: [StubProvider(session: MemorySession())], panel: SilentPanel(),
             microphone: { StubMicrophone {} }, secureInput: { false }, trace: log.trace,
-            insertion: { _ in TextInsertion(destination: FakeDestination()) })
+            insertion: { PasteSpy().insertion })
         await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
@@ -83,16 +83,16 @@ struct DictationPreparationTests {
         }
         let microphone = StubMicrophone(initialPCM: nil) {}
         let panel = SilentPanel()
-        let field = FakeDestination()
+        let field = PasteSpy()
         let controller = DictationController(
             settings: settings, providers: [provider], panel: panel,
             microphone: { microphone }, secureInput: { false },
-            insertion: { _ in TextInsertion(destination: field) })
+            insertion: { field.insertion })
         await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.handsFree)
         microphone.output.continuation.yield(Data([1, 2, 3, 4, 5, 6]))
-        try await waitFor { !panel.isVisible && field.state?.value == "finished" }
+        try await waitFor { !panel.isVisible && field.phrases.last == "finished" }
         controller.handle(.finish)
         #expect(uploads == 1)
         #expect(controller.errors.entries.isEmpty)

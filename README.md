@@ -10,7 +10,7 @@ Fire Voice is an open-source dictation app for macOS. Place your cursor in an em
 
 ## Dictation settings
 
-In **Dictation**, choose your activation key, select a provider, and decide whether text appears as you speak or after you finish. In **Dictionary**, add names and specialized terms to help the service recognize them.
+In **Dictation**, choose your activation key, select a provider, and decide whether the dictation panel previews text as you speak. When you finish, Fire Voice sends ⌘V to the original app. The editor pastes at its current cursor or replaces its current selection. In **Dictionary**, add names and specialized terms to help the service recognize them.
 
 When the error indicator appears, open **Settings → Errors** to see what happened. Fire Voice keeps the history on this Mac, with the newest errors first. Entries include the time, source, and a diagnostic message. Audio, transcripts, and API keys are excluded.
 
@@ -23,8 +23,6 @@ When the error indicator appears, open **Settings → Errors** to see what happe
 ## Troubleshoot a failure
 
 In **Settings → Errors**, use the copy button beside the failure. If setup is blocked, **Errors…** on the setup screen opens the same history. The report includes the time, the app and macOS versions recorded at the time of the failure, and the diagnostic message. Dictation failures also include a random session ID so support can find the events for that attempt. You can review the copied text before sharing it.
-
-If Fire Voice reports an unconfirmed insertion, check the text field first. When a pending Paste may still read the clipboard, Fire Voice leaves the intended transcript there. Copying another item enables clipboard-based insertion again.
 
 Technical events go to the macOS unified log under the subsystem `local.firevoice.FireVoice`. To inspect recent errors and app launches, run this in Terminal:
 

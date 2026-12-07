@@ -76,7 +76,6 @@ struct DictationPanelSnapshotTests {
         try await session.untilCancelled()
         try #require(panel.isVisible)
         #expect(panel.text.isEmpty)
-        #expect(controller.recoverableText == (afterWords ? draft : ""))
         guard case .error(let label) = panel.content else {
             Issue.record("The panel must show the dictation error")
             return
@@ -125,7 +124,7 @@ struct DictationPanelSnapshotTests {
         let controller = DictationController(
             settings: settings, providers: [StubProvider(session: session)], panel: panel,
             microphone: { StubMicrophone {} }, secureInput: { false },
-            insertion: { _ in TextInsertion(destination: FakeDestination()) })
+            insertion: { PasteSpy().insertion })
         await controller.prepareTestInput()
         return controller
     }

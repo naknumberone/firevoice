@@ -18,13 +18,6 @@ struct FireVoiceApp: App {
                 delegate.flow.refresh()
                 openWindow(id: "main")
             }
-            Button("Copy Last Transcript") {
-                let text = delegate.controller.recoverableText
-                if !text.isEmpty {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                }
-            }
             Divider()
             Button("Quit Fire Voice") { NSApp.terminate(nil) }.keyboardShortcut("q")
         }
