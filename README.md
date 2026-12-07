@@ -56,6 +56,8 @@ open DerivedData/Build/Products/Release/FireVoice.app
 
 On first launch, allow microphone access and enable Fire Voice in **System Settings → Privacy & Security → Accessibility**. Then open **Settings → Transcription**, choose your provider, enter your API key, and click **Save Key**.
 
+Fire Voice stores your API key in macOS Keychain. If macOS asks for your keychain password, enter it in the system dialog. “Always Allow” lets Fire Voice read that specific key on future launches. Fire Voice does not read passwords or API keys saved by other apps.
+
 ## Build a DMG
 
 On a Mac with full Xcode installed and selected, run this from the project root:
