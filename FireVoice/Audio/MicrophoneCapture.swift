@@ -19,7 +19,7 @@ final class MicrophoneCapture: MicrophoneInput {
         -> AsyncThrowingStream<Data, Error>
     {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            throw DictationError("Allow microphone access in Dictation settings.")
+            throw DictationError("Allow microphone access in Settings.")
         }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)

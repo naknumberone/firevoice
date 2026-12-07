@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 final class DictationAttempt {
     let id = UUID()
+    let started = Date.now
     let provider: any TranscriptionProvider
     let livePolicy: LivePolicy
     let options: TranscriptionOptions
@@ -39,12 +40,20 @@ final class DictationAttempt {
         options = TranscriptionOptions(languages: ["ru", "en"], terms: terms, sessionID: id)
     }
 
+    func present(on panel: any DictationPresenting) {
+        if let presentation {
+            panel.show(presentation)
+        } else {
+            panel.hide()
+        }
+    }
+
     func startCapture(key readKey: @autoclosure () throws -> String?) throws {
         let key = try SourcedFailure.tracking("Keychain", readKey)
         guard let key, !key.isEmpty else {
             throw SourcedFailure(
                 "Transcription settings",
-                DictationError("Add your \(provider.name) API key in Dictation settings."))
+                DictationError("Add your \(provider.name) API key in Settings."))
         }
         if let issue = options.terms.lazy.compactMap(provider.termIssue(for:)).first {
             throw SourcedFailure(
@@ -66,7 +75,7 @@ final class DictationAttempt {
         self.run = run
         let input: TranscriptionRun.Input
         if usesLive {
-            input = .live
+            input = .live(sampleRate: provider.sampleRate)
         } else {
             input = .recorded(
                 sampleRate: provider.sampleRate, maxFileBytes: provider.maxRecordingBytes,

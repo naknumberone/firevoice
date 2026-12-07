@@ -1,7 +1,12 @@
-import Foundation
+import AVFoundation
 
 /// Mono signed 16-bit PCM, the format delivered by MicrophoneInput.
 actor WaveRecording {
+    struct Contents {
+        let duration: TimeInterval
+        let containsSignal: Bool
+    }
+
     private static let headerBytes = 44
     private static let bytesPerSample = MemoryLayout<Int16>.size
 
@@ -21,6 +26,7 @@ actor WaveRecording {
     private let file: FileHandle
     private let sampleRate: UInt32
     private var byteCount: UInt32 = 0
+    private var containsSignal = false
 
     init(sampleRate: Double) throws {
         self.sampleRate = UInt32(sampleRate)
@@ -57,10 +63,11 @@ actor WaveRecording {
         }
         try SourcedFailure.tracking("Audio recording") { try file.write(contentsOf: pcm) }
         byteCount += UInt32(pcm.count)
+        if !containsSignal { containsSignal = pcm.contains { $0 != 0 } }
         changes.continuation.yield(())
     }
 
-    func finish() throws -> Bool {
+    func finish() throws -> Contents {
         var header = Data("RIFF".utf8)
         func append<T: FixedWidthInteger>(_ value: T) {
             withUnsafeBytes(of: value.littleEndian) { header.append(contentsOf: $0) }
@@ -81,7 +88,9 @@ actor WaveRecording {
             try file.write(contentsOf: header)
         }
         changes.continuation.finish()
-        return byteCount > 0
+        return Contents(
+            duration: Double(byteCount) / Double(Self.bytesPerSample) / Double(sampleRate),
+            containsSignal: containsSignal)
     }
 
     func readPCM() throws -> Data? {
@@ -93,5 +102,30 @@ actor WaveRecording {
             }
             return try reader?.read(upToCount: 32 * 1024)
         }
+    }
+}
+
+/// Reads a finalized recovery file in the same mono Int16 format sent by the microphone.
+actor SavedPCMReader {
+    private let file: AVAudioFile
+    private let buffer: AVAudioPCMBuffer
+
+    init(url: URL) throws {
+        file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: true)
+        guard file.processingFormat.channelCount == 1, file.length > 0,
+            let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        self.buffer = buffer
+    }
+
+    func nextChunk() throws -> Data? {
+        let remaining = file.length - file.framePosition
+        guard remaining > 0 else { return nil }
+        let count = AVAudioFrameCount(min(remaining, AVAudioFramePosition(buffer.frameCapacity)))
+        try file.read(into: buffer, frameCount: count)
+        guard buffer.frameLength == count, let samples = buffer.int16ChannelData?.pointee else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return Data(bytes: samples, count: Int(count) * MemoryLayout<Int16>.size)
     }
 }

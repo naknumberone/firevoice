@@ -34,7 +34,7 @@ struct SettingsTests {
 
         let screen = HostedControls(SettingsView(settings: settings, controller: controller))
         defer { screen.close() }
-        try await screen.press("settings.Dictation")
+        try await screen.press("settings.Settings")
         let input = try await screen.element("credentials.openai")
         let save = try await screen.element("credentials.save")
         #expect(save.enabled == false)

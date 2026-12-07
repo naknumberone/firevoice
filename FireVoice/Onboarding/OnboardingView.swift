@@ -21,7 +21,7 @@ struct FirstLaunchContent: View {
             } else {
                 SettingsView(
                     settings: controller.settings, controller: controller,
-                    opensDictation: flow.opensDictation)
+                    initialPage: flow.opensSettings ? .settings : .dictionary)
             }
         }
         .animation(

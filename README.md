@@ -10,9 +10,11 @@ Fire Voice is an open-source dictation app for macOS. Place your cursor in an em
 
 ## Dictation settings
 
-In **Dictation**, choose your activation key, select a provider, and decide whether the dictation panel previews text as you speak. When you finish, Fire Voice sends ⌘V to the original app. The editor pastes at its current cursor or replaces its current selection. In **Dictionary**, add names and specialized terms to help the service recognize them.
+In **Settings**, choose your activation key, select a provider, and decide whether the dictation panel previews text as you speak. When you finish, Fire Voice sends ⌘V to the original app. The editor pastes at its current cursor or replaces its current selection. In **Dictionary**, add names and specialized terms to help the service recognize them.
 
 When the error indicator appears, open **Settings → Errors** to see what happened. Fire Voice keeps the history on this Mac, with the newest errors first. Entries include the time, source, and a diagnostic message. Audio, transcripts, and API keys are excluded.
+
+Open **Settings → History** to revisit your dictations. Fire Voice stores recognized text locally, where you can copy it even if the original app could not paste it. If transcription fails after audio was recorded, you can listen to the recording and retry with its original provider. A successful retry replaces the error with the transcript and removes the audio file. You can delete individual entries from History.
 
 <p align="center">
   <a href="docs/images/dictation-settings.png">
@@ -52,7 +54,7 @@ xcodebuild -project FireVoice.xcodeproj -scheme FireVoice \
 open DerivedData/Build/Products/Release/FireVoice.app
 ```
 
-On first launch, allow microphone access and enable Fire Voice in **System Settings → Privacy & Security → Accessibility**. Then open **Dictation → Transcription**, choose your provider, enter your API key, and click **Save Key**.
+On first launch, allow microphone access and enable Fire Voice in **System Settings → Privacy & Security → Accessibility**. Then open **Settings → Transcription**, choose your provider, enter your API key, and click **Save Key**.
 
 ## Build a DMG
 

@@ -74,6 +74,11 @@ struct DictationPanelSnapshotTests {
         }
         session.output.continuation.finish(throwing: DictationError("Connection lost."))
         try await session.untilCancelled()
+        controller.handle(.finish)
+        try await waitFor {
+            if case .error = panel.content { return true }
+            return false
+        }
         try #require(panel.isVisible)
         #expect(panel.text.isEmpty)
         guard case .error(let label) = panel.content else {

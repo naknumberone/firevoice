@@ -14,7 +14,7 @@ struct SettingsSnapshotTests {
         settings.binding = .function
         let controller = DictationController(settings: settings)
         let size = NSSize(width: 650, height: 420)
-        let view = SettingsView(settings: settings, controller: controller, opensDictation: true)
+        let view = SettingsView(settings: settings, controller: controller, initialPage: .settings)
             .environment(\.colorScheme, .dark)
             .environment(\.locale, Locale(identifier: "en_US"))
             .frame(width: size.width, height: size.height)

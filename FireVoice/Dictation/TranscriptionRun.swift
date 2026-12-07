@@ -2,21 +2,39 @@ import Foundation
 
 @MainActor
 final class TranscriptionRun {
+    static let recordedTimeout: Duration = .seconds(600)
+
     enum Update {
         case preview(String)
         case final(String)
         case failure(Error)
     }
 
-    enum Input {
-        case live
-        case recorded(
+    struct Input {
+        let sampleRate: Double
+        let maxFileBytes: Int?
+        let transcribe: (@MainActor (URL) async throws -> String)?
+
+        static func live(sampleRate: Double) -> Self {
+            Self(sampleRate: sampleRate, maxFileBytes: nil, transcribe: nil)
+        }
+
+        static func recorded(
             sampleRate: Double, maxFileBytes: Int? = nil,
-            transcribe: @MainActor (URL) async throws -> String)
+            transcribe: @escaping @MainActor (URL) async throws -> String
+        ) -> Self {
+            Self(sampleRate: sampleRate, maxFileBytes: maxFileBytes, transcribe: transcribe)
+        }
     }
 
     private enum Phase {
         case capturing, draining, endingAudio, closed
+    }
+
+    private enum Recording {
+        case capturing
+        case finalized(WaveRecording, WaveRecording.Contents)
+        case none
     }
 
     private var live = true
@@ -24,6 +42,7 @@ final class TranscriptionRun {
     private let clock: DictationClock
     private let timeout: Duration
     private let onRecordingLimit: () -> Void
+    private let onUnrecognized: (URL, TimeInterval, Error) -> Void
     private let update: (Update) -> Void
     private var session: (any TranscriptionSession)?
     private var writer: Task<Void, Never>?
@@ -33,37 +52,34 @@ final class TranscriptionRun {
     private var sendDeadline: ContinuousClock.Instant?
     private var phase = Phase.capturing
     private var sentAudio = false
+    private var providerError: Error?
+    private var recording = Recording.capturing
+    private(set) var duration: TimeInterval = 0
 
     init(
         timeout: Duration = .seconds(10), clock: DictationClock = .continuous,
         trace: DictationTrace = .standard,
         onRecordingLimit: @escaping () -> Void = {},
+        onUnrecognized: @escaping (URL, TimeInterval, Error) -> Void = { _, _, _ in },
         update: @escaping (Update) -> Void
     ) {
         self.clock = clock
         self.trace = trace
         self.timeout = timeout
         self.onRecordingLimit = onRecordingLimit
+        self.onUnrecognized = onUnrecognized
         self.update = update
     }
 
     func start(
-        audio: AsyncThrowingStream<Data, Error>, input: Input = .live,
+        audio: AsyncThrowingStream<Data, Error>, input: Input = .live(sampleRate: 16_000),
         connect: @escaping @MainActor () async throws -> any TranscriptionSession
     ) {
-        if case .recorded = input { live = false }
+        live = input.transcribe == nil
         writer = Task {
             do {
                 try Task.checkCancellation()
-                if case .recorded(let rate, let maxFileBytes, let transcribe) = input, !live {
-                    try await record(
-                        audio, rate: rate, maxFileBytes: maxFileBytes, transcribe: transcribe,
-                        connect: connect)
-                } else {
-                    try await stream(connect: connect) { connection in
-                        for try await chunk in audio { try await self.send(chunk, to: connection) }
-                    }
-                }
+                try await record(audio, input: input, connect: connect)
             } catch {
                 if phase != .closed {
                     trace.record("provider.writerFailed code=\((error as NSError).code)")
@@ -79,13 +95,41 @@ final class TranscriptionRun {
     }
 
     private func record(
-        _ audio: AsyncThrowingStream<Data, Error>, rate: Double, maxFileBytes: Int?,
-        transcribe: @MainActor (URL) async throws -> String,
+        _ audio: AsyncThrowingStream<Data, Error>, input: Input,
         connect: @escaping @MainActor () async throws -> any TranscriptionSession
     ) async throws {
         let recording = try SourcedFailure.tracking("Audio recording") {
-            try WaveRecording(sampleRate: rate)
+            try WaveRecording(sampleRate: input.sampleRate)
         }
+        if live { startReplay(recording, connect: connect) }
+        var captureError: Error?
+        do {
+            try await capture(
+                audio, in: recording, maxFileBytes: input.maxFileBytes, connect: connect)
+        } catch { captureError = error }
+        try Task.checkCancellation()
+        let contents: WaveRecording.Contents
+        do { contents = try await recording.finish() } catch { throw captureError ?? error }
+        try Task.checkCancellation()
+        self.recording = .finalized(recording, contents)
+        duration = contents.duration
+        if let error = captureError ?? providerError {
+            failWithRecording(error)
+        } else if live {
+            startReplay(recording, connect: connect)
+        } else if let transcribe = input.transcribe {
+            setDeadline("Recorded transcription timed out.", after: Self.recordedTimeout)
+            do {
+                let text = contents.duration > 0 ? try await transcribe(recording.url) : ""
+                deliver(text)
+            } catch { providerFailed(error) }
+        }
+    }
+
+    private func capture(
+        _ audio: AsyncThrowingStream<Data, Error>, in recording: WaveRecording, maxFileBytes: Int?,
+        connect: @escaping @MainActor () async throws -> any TranscriptionSession
+    ) async throws {
         var remainingPCMBytes = maxFileBytes.map(WaveRecording.pcmCapacity)
         for try await chunk in audio {
             try Task.checkCancellation()
@@ -103,20 +147,119 @@ final class TranscriptionRun {
             try await recording.append(chunk)
             if live { startReplay(recording, connect: connect) }
         }
-        try Task.checkCancellation()
-        let hasAudio = try await recording.finish()
-        if live {
-            startReplay(recording, connect: connect)
-        } else {
-            guard phase == .draining else {
-                throw SourcedFailure(
-                    "Microphone", DictationError("The microphone stopped unexpectedly."))
-            }
-            defer { withExtendedLifetime(recording) {} }
-            setDeadline("Recorded transcription timed out.", after: .seconds(600))
-            let text = hasAudio ? try await transcribe(recording.url) : ""
-            deliver(text)
+        if phase == .capturing {
+            throw SourcedFailure(
+                "Microphone", DictationError("The microphone stopped unexpectedly."))
         }
+    }
+
+    func expectFinal() {
+        guard phase == .capturing else { return }
+        phase = .draining
+    }
+
+    private func deliver(_ text: String) {
+        guard phase != .closed, providerError == nil else { return }
+        if text.allSatisfy(\.isWhitespace), case .finalized(_, let contents) = recording,
+            contents.containsSignal
+        {
+            providerFailed(DictationError("No speech was recognized."))
+            return
+        }
+        cancel()
+        update(.final(text))
+    }
+
+    func cancel() {
+        guard phase != .closed else { return }
+        phase = .closed
+        recording = .none
+        writer?.cancel()
+        stopProvider()
+    }
+
+    private func stopProvider() {
+        deadline?.cancel()
+        reader?.cancel()
+        replay?.cancel()
+        session?.cancel()
+        session = nil
+    }
+
+    private func providerFailed(_ error: Error) {
+        guard phase != .closed, providerError == nil else { return }
+        providerError = error
+        stopProvider()
+        failWithRecording(error)
+    }
+
+    private func failWithRecording(_ error: Error) {
+        switch recording {
+        case .capturing: return
+        case .finalized(let file, let contents) where contents.duration > 0:
+            onUnrecognized(file.url, contents.duration, error)
+        default: break
+        }
+        fail(error)
+    }
+
+    private func fail(_ error: Error) {
+        guard phase != .closed else { return }
+        cancel()
+        update(.failure(error))
+    }
+
+    private func setDeadline(_ message: DiagnosticMessage, after duration: Duration? = nil) {
+        deadline?.cancel()
+        let wake = clock.now() + (duration ?? timeout)
+        deadline = Task {
+            do { try await clock.sleep(wake) } catch { return }
+            guard !Task.isCancelled else { return }
+            trace.record(
+                phase == .capturing ? "provider.connectionTimeout" : "provider.finalTimeout")
+            providerFailed(DictationError(message))
+        }
+    }
+
+    func wait() async {
+        await writer?.value
+        await replay?.value
+        await reader?.value
+    }
+}
+
+extension TranscriptionRun {
+    static func retranscribe(
+        file: URL, connect: @escaping @MainActor () async throws -> any TranscriptionSession
+    ) async throws -> String {
+        try Task.checkCancellation()
+        let result = AsyncThrowingStream<String, Error>.makeStream()
+        let run = TranscriptionRun { update in
+            switch update {
+            case .preview: break
+            case .failure(let error): result.continuation.finish(throwing: error)
+            case .final(let text):
+                result.continuation.yield(text)
+                result.continuation.finish()
+            }
+        }
+        run.phase = .draining
+        run.recording = .none
+        run.writer = Task {
+            do {
+                let reader = try SavedPCMReader(url: file)
+                try await run.stream(connect: connect) { session in
+                    while let pcm = try await reader.nextChunk() {
+                        try await run.send(pcm, to: session)
+                    }
+                }
+            } catch { run.fail(error) }
+        }
+        defer { run.cancel() }
+        var iterator = result.stream.makeAsyncIterator()
+        guard let text = try await iterator.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        return text
     }
 
     private func startReplay(
@@ -132,8 +275,10 @@ final class TranscriptionRun {
                             try await self.send(chunk, to: connection)
                         }
                     }
+                    // The writer installs the finalized file before a provider can deliver a final.
+                    await self.writer?.value
                 }
-            } catch { fail(error) }
+            } catch { providerFailed(error) }
         }
     }
 
@@ -145,7 +290,7 @@ final class TranscriptionRun {
         setDeadline("Connection timed out.")
         trace.record("provider.connecting")
         let connection = try await connect()
-        guard phase != .closed else {
+        guard phase != .closed, !Task.isCancelled else {
             connection.cancel()
             return
         }
@@ -187,7 +332,7 @@ final class TranscriptionRun {
                 do { try await clock.sleep(wake) } catch { return }
                 if let sendDeadline, clock.now() >= sendDeadline {
                     trace.record("provider.sendTimeout")
-                    fail(URLError(.timedOut))
+                    providerFailed(URLError(.timedOut))
                     return
                 }
             }
@@ -198,7 +343,7 @@ final class TranscriptionRun {
         reader = Task {
             do {
                 for try await event in connection.events {
-                    guard phase != .closed else {
+                    guard phase != .closed, providerError == nil else {
                         trace.record("provider.ignoredClosedSessionEvent")
                         return
                     }
@@ -218,53 +363,8 @@ final class TranscriptionRun {
                 if phase != .closed {
                     trace.record("provider.readerFailed code=\((error as NSError).code)")
                 }
-                fail(error)
+                providerFailed(error)
             }
         }
-    }
-
-    func expectFinal() {
-        guard phase == .capturing else { return }
-        phase = .draining
-    }
-
-    private func deliver(_ text: String) {
-        guard phase != .closed else { return }
-        cancel()
-        update(.final(text))
-    }
-
-    func cancel() {
-        guard phase != .closed else { return }
-        phase = .closed
-        deadline?.cancel()
-        reader?.cancel()
-        writer?.cancel()
-        replay?.cancel()
-        session?.cancel()
-        session = nil
-    }
-
-    private func fail(_ error: Error) {
-        guard phase != .closed else { return }
-        cancel()
-        update(.failure(error))
-    }
-
-    private func setDeadline(_ message: DiagnosticMessage, after duration: Duration? = nil) {
-        deadline?.cancel()
-        let wake = clock.now() + (duration ?? timeout)
-        deadline = Task {
-            do { try await clock.sleep(wake) } catch { return }
-            trace.record(
-                phase == .capturing ? "provider.connectionTimeout" : "provider.finalTimeout")
-            fail(DictationError(message))
-        }
-    }
-
-    func wait() async {
-        await writer?.value
-        await replay?.value
-        await reader?.value
     }
 }

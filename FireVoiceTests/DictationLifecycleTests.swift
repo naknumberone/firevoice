@@ -276,7 +276,7 @@ extension DictationLifecycleTests {
         #expect(field.phrases.count == 1)
     }
 
-    @Test func confirmedNewDictationRejectsLateOldFinal() async throws {
+    @Test func lateOldFinalIsSavedOnlyToHistory() async throws {
         let oldFinal = QueuedTranscript(.final("stale"))
         let first = MemorySession()
         first.sendFinal = false
@@ -287,11 +287,10 @@ extension DictationLifecycleTests {
         let firstField = PasteSpy()
         let nextField = PasteSpy()
         var fields = [firstField, nextField]
-        let log = DiagnosticCapture()
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [provider],
             panel: SilentPanel(), microphone: { StubMicrophone {} }, secureInput: { false },
-            trace: log.trace, insertion: { fields.removeFirst().insertion })
+            insertion: { fields.removeFirst().insertion })
         await controller.prepareTestInput()
         controller.handle(.arm)
         controller.handle(.hold)
@@ -302,7 +301,7 @@ extension DictationLifecycleTests {
         try await waitFor { next.sendStarted }
         oldFinal.release()
         try await waitFor {
-            log.entries.contains { $0.text == "provider.ignoredClosedSessionEvent" }
+            controller.history.entries.contains { $0.transcript == "stale" }
         }
         #expect(firstField.phrases.isEmpty && nextField.phrases.isEmpty)
         controller.handle(.finish)

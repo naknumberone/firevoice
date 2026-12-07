@@ -10,9 +10,9 @@ struct TranscriptionRunTests {
         session.stallAfterFinal = true
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
         var final = ""
-        let run = TranscriptionRun { update in
-            if case .final(let value) = update { final = value }
-        }
+        let run = TranscriptionRun(
+            onUnrecognized: { _, _, _ in Issue.record("Archived a successful dictation") },
+            update: { if case .final(let value) = $0 { final = value } })
         run.start(audio: audio.stream) { session }
         audio.continuation.yield(Data([1, 2]))
         audio.continuation.finish()
@@ -21,6 +21,7 @@ struct TranscriptionRunTests {
         #expect(session.sent == [Data([1, 2])])
         #expect(session.finishCount == 1)
         #expect(final == "finished")
+        #expect(run.duration == 1.0 / 16_000)
     }
 
     @Test func finalDuringDrainFailsBeforeAudioIsEnded() async throws {
@@ -48,10 +49,13 @@ struct TranscriptionRunTests {
         let session = MemorySession()
         session.sendFinal = false
         var final: String?
-        let run = TranscriptionRun(timeout: .milliseconds(50)) {
-            if case .final(let value) = $0 { final = value }
-            if case .failure(let error) = $0 { Issue.record(error) }
-        }
+        let run = TranscriptionRun(
+            timeout: .milliseconds(50),
+            onUnrecognized: { _, _, _ in Issue.record("Archived an empty recording") },
+            update: {
+                if case .final(let value) = $0 { final = value }
+                if case .failure(let error) = $0 { Issue.record(error) }
+            })
         run.start(audio: audio.stream) { session }
         audio.continuation.yield(Data())
         run.expectFinal()
@@ -131,6 +135,7 @@ struct TranscriptionRunTests {
         #expect(files.first?.count == 48)
         #expect(files.first?.suffix(8) == Data([4, 0, 0, 0, 1, 2, 3, 4]))
         #expect(final == "recorded")
+        #expect(run.duration == 2.0 / 16_000)
     }
 
     @Test(.timeLimit(.minutes(1))) func cancellationDiscardsLateFileResponseAndRemovesRecording()
@@ -140,7 +145,9 @@ struct TranscriptionRunTests {
         var uploaded: URL?
         let response = AsyncStream<Void>.makeStream()
         var updates = 0
-        let run = TranscriptionRun { _ in updates += 1 }
+        let run = TranscriptionRun(
+            onUnrecognized: { _, _, _ in Issue.record("Archived a cancelled recording") },
+            update: { _ in updates += 1 })
         run.start(
             audio: audio.stream,
             input: .recorded(sampleRate: 24_000) { url in
@@ -182,6 +189,9 @@ struct TranscriptionRunTests {
         #expect(updates == 0)
     }
 
+}
+
+extension TranscriptionRunTests {
     @Test func connectedIdleStreamKeepsWaitingForAudio() async throws {
         let clock = ManualClock()
         let session = MemorySession()
@@ -202,7 +212,7 @@ struct TranscriptionRunTests {
         #expect(final == "finished")
     }
 
-    @Test func blockedSendFailsWithoutWaitingForKeyRelease() async throws {
+    @Test func blockedSendClosesTheProviderAndReportsFailureAfterKeyRelease() async throws {
         let clock = ManualClock()
         let session = MemorySession()
         session.stallSend = true
@@ -215,13 +225,15 @@ struct TranscriptionRunTests {
         audio.continuation.yield(Data([1, 2]))
         try await waitFor { session.sendStarted && clock.sleeperCount == 1 }
         clock.advance(by: .seconds(11))
-        try await waitFor { !errors.isEmpty }
+        try await session.untilCancelled()
+        #expect(errors.isEmpty)
+        run.expectFinal()
+        audio.continuation.finish()
+        await run.wait()
         #expect(errors.count == 1)
         #expect((errors.first as? URLError)?.code == .timedOut)
         #expect(session.cancelled)
         #expect(session.finishCount == 0)
-        audio.continuation.finish()
-        await run.wait()
     }
 
     @Test func missingFinalTimesOutAndRejectsLateTranscript() async throws {
@@ -233,10 +245,16 @@ struct TranscriptionRunTests {
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
         var errors: [Error] = []
         var finals = 0
-        let run = TranscriptionRun(timeout: .seconds(10), clock: clock.clock) { update in
-            if case .failure(let error) = update { errors.append(error) }
-            if case .final = update { finals += 1 }
-        }
+        var saved: [Data] = []
+        let run = TranscriptionRun(
+            timeout: .seconds(10), clock: clock.clock,
+            onUnrecognized: { url, _, _ in
+                do { saved.append(try Data(contentsOf: url)) } catch { Issue.record(error) }
+            },
+            update: {
+                if case .failure(let error) = $0 { errors.append(error) }
+                if case .final = $0 { finals += 1 }
+            })
         run.start(audio: audio.stream) { session }
         audio.continuation.yield(Data([1, 2]))
         run.expectFinal()
@@ -251,6 +269,7 @@ struct TranscriptionRunTests {
         #expect(pending.returned)
         #expect(errors.map(\.localizedDescription) == ["The final transcript timed out."])
         #expect(finals == 0)
+        #expect(saved.map { $0.suffix(6) } == [Data([2, 0, 0, 0, 1, 2])])
         #expect(session.cancelled)
     }
 

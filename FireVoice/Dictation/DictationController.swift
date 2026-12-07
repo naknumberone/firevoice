@@ -6,6 +6,7 @@ import Combine
 final class DictationController {
     let settings: VoiceSettings
     let errors: ErrorHistory
+    let history: DictationHistory
     var selectedProvider: (any TranscriptionProvider)? {
         providers.first { $0.id == settings.providerID }
     }
@@ -17,6 +18,7 @@ final class DictationController {
     private let captureInsertion: () throws -> TextInsertion?
     private var candidate: DictationAttempt?
     private var attempt: DictationAttempt?
+    private var finishingInHistory: [UUID: DictationAttempt] = [:]
     lazy var keyboard = ActivationMonitor(
         settings: settings, trace: trace, secureInput: secureInput,
         canDismiss: { [weak self] in self?.attempt != nil || self?.panel.isVisible == true },
@@ -39,7 +41,7 @@ final class DictationController {
 
     private var configurationChanges: AnyCancellable?
     private var providerSelection: AnyCancellable?
-    private var keys: ProviderKey?
+    private(set) var keys: ProviderKey?
     private var pendingProvider: String?
     private var keyOperations = 0
     var keyAccessFailed: ((Error) -> Void)?
@@ -49,6 +51,7 @@ final class DictationController {
     init(
         settings: VoiceSettings = VoiceSettings(),
         errors: ErrorHistory = ErrorHistory(),
+        history: DictationHistory = DictationHistory(),
         cleanupDirectory: URL? = nil,
         providers: [any TranscriptionProvider]? = nil,
         panel: any DictationPresenting = DictationPanel(),
@@ -60,6 +63,7 @@ final class DictationController {
         self.trace = trace
         self.settings = settings
         self.errors = errors
+        self.history = history
         self.providers =
             providers ?? [
                 SonioxProvider(
@@ -135,7 +139,11 @@ final class DictationController {
     private func activate(handsFree: Bool) {
         guard permitsCapture() else { return }
         if let candidate {
-            cancelActive()
+            if let previous = attempt, previous.stopping, previous.delivery == nil {
+                finishingInHistory[previous.id] = previous
+            } else {
+                cancelActive()
+            }
             attempt = candidate
             self.candidate = nil
         }
@@ -147,7 +155,7 @@ final class DictationController {
                     ?? SourcedFailure("Microphone", DictationError("Microphone unavailable.")))
             return
         }
-        present(current)
+        current.present(on: panel)
         if let run = current.run {
             if current.usesLive { run.enableLive() }
             return
@@ -160,19 +168,39 @@ final class DictationController {
                 self.finish()
                 self.keyboard.reset()
             },
-            update: { [weak self] update in
-                guard let self, self.attempt?.id == id else { return }
-                self.handle(update)
+            onUnrecognized: { [weak self, weak current] file, duration, error in
+                guard let self, let current,
+                    self.attempt === current || self.finishingInHistory[id] === current
+                else { return }
+                saveHistory(current, duration: duration, outcome: .unrecognized(file, error))
+            },
+            update: { [weak self, weak current] update in
+                guard let self, let current else { return }
+                self.handle(update, for: current)
             })
         current.transcribe(audio, with: run)
     }
 
-    private func handle(_ update: TranscriptionRun.Update) {
+    private func handle(_ update: TranscriptionRun.Update, for current: DictationAttempt) {
+        let foreground = attempt === current
+        guard foreground || finishingInHistory[current.id] === current else { return }
         switch update {
-        case .preview(let text): preview(text)
-        case .final(let text): complete(text)
-        case .failure(let error): fail(error)
+        case .preview(let text):
+            if foreground { preview(text) }
+            return
+        case .final(let text):
+            if !text.allSatisfy(\.isWhitespace), let run = current.run {
+                saveHistory(current, duration: run.duration, outcome: .transcript(text))
+            }
+            if foreground { complete(text) }
+        case .failure(let error):
+            if foreground {
+                fail(error)
+            } else {
+                errors.record(source: current.provider.name, error: error, session: current.id)
+            }
         }
+        finishingInHistory.removeValue(forKey: current.id)
     }
 
     private func finish() {
@@ -181,15 +209,7 @@ final class DictationController {
         current.run?.expectFinal()
         current.microphone.stop()
         current.trace.record("audio.stopped")
-        present(current)
-    }
-
-    private func present(_ current: DictationAttempt) {
-        if let content = current.presentation {
-            panel.show(content)
-        } else {
-            panel.hide()
-        }
+        current.present(on: panel)
     }
 
     private func preview(_ text: String) {
@@ -199,7 +219,7 @@ final class DictationController {
             attempt.trace.record("provider.firstPreview")
         }
         attempt.preview = text
-        present(attempt)
+        attempt.present(on: panel)
     }
 
     private func complete(_ text: String) {
@@ -256,6 +276,8 @@ extension DictationController {
         candidate?.microphone.stop()
         candidate = nil
         cancelActive()
+        for current in finishingInHistory.values { current.cancel() }
+        finishingInHistory.removeAll()
         keyboard.stop()
     }
 

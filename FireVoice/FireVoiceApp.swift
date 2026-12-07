@@ -29,7 +29,10 @@ final class VoiceAppDelegate: NSObject, NSApplicationDelegate {
     static let isTestHost =
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     lazy var controller = DictationController(
-        errors: .production(), cleanupDirectory: SonioxCleanup.defaultDirectory)
+        errors: .production(),
+        history: DictationHistory(
+            directory: URL.applicationSupportDirectory.appending(path: "FireVoice/History")),
+        cleanupDirectory: SonioxCleanup.defaultDirectory)
     lazy var flow = OnboardingFlow(controller: controller)
     private var launched = false
     private var returningFromKeyPrompt = false

@@ -20,7 +20,7 @@ final class OnboardingFlow: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var message: String?
     @Published private(set) var checkingLaunch = false
-    private(set) var opensDictation = false
+    private(set) var opensSettings = false
 
     private enum Progress: Int { case new, started, completed }
     private let progressKey = "firstLaunchOnboarding.v1"
@@ -166,7 +166,7 @@ final class OnboardingFlow: ObservableObject {
             return
         }
         guard case .success = result else { return }
-        opensDictation = step != nil
+        opensSettings = step != nil
         needsKeyAction = false
         defaults.set(Progress.completed.rawValue, forKey: progressKey)
         message = nil

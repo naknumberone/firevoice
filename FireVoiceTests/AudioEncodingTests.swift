@@ -10,7 +10,8 @@ struct AudioEncodingTests {
         defer { withExtendedLifetime(recording) {} }
         try await recording.append(Data([0x00, 0x80, 0xFF, 0xFF]))
         try await recording.append(Data([0x00, 0x00, 0x34, 0x12, 0xFF, 0x7F]))
-        try #require(try await recording.finish())
+        let contents = try await recording.finish()
+        #expect(contents.duration == 5 / sampleRate)
 
         let file = try AVAudioFile(
             forReading: recording.url, commonFormat: .pcmFormatInt16, interleaved: true)

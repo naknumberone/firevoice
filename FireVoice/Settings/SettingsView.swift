@@ -1,15 +1,17 @@
 import SwiftUI
 
 struct SettingsView: View {
-    private enum Page: String, CaseIterable {
+    enum Page: String, CaseIterable {
         case dictionary = "Dictionary"
-        case dictation = "Dictation"
+        case settings = "Settings"
+        case history = "History"
         case errors = "Errors"
 
         var symbol: String {
             switch self {
             case .dictionary: "text.book.closed"
-            case .dictation: "waveform"
+            case .settings: "gearshape"
+            case .history: "clock.arrow.circlepath"
             case .errors: "exclamationmark.triangle"
             }
         }
@@ -17,12 +19,14 @@ struct SettingsView: View {
 
     @ObservedObject var settings: VoiceSettings
     let controller: DictationController
-    @State private var page = Page.dictionary
+    @State private var page: Page
 
-    init(settings: VoiceSettings, controller: DictationController, opensDictation: Bool = false) {
+    init(
+        settings: VoiceSettings, controller: DictationController, initialPage: Page = .dictionary
+    ) {
         self.settings = settings
         self.controller = controller
-        _page = State(initialValue: opensDictation ? .dictation : .dictionary)
+        _page = State(initialValue: initialPage)
     }
 
     var body: some View {
@@ -69,7 +73,14 @@ struct SettingsView: View {
                     DictionaryView(
                         settings: settings,
                         termIssue: { controller.selectedProvider?.termIssue(for: $0)?.description })
-                case .dictation: dictation
+                case .settings: preferences
+                case .history:
+                    HistoryView(
+                        store: controller.history,
+                        providerName: { id in
+                            controller.providers.first { $0.id == id }?.name.description ?? id
+                        },
+                        retry: controller.retryHistory)
                 case .errors: ErrorsView(history: controller.errors)
                 }
             }
@@ -82,9 +93,9 @@ struct SettingsView: View {
         .tint(FireAppearance.accent)
     }
 
-    private var dictation: some View {
+    private var preferences: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text("Dictation").font(.title.bold())
+            Text("Settings").font(.title.bold())
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     SettingsCard("Keyboard") { ActivationPicker(settings: settings) }
