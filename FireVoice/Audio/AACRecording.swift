@@ -6,8 +6,10 @@ final class AACRecording {
     private let directory: URL
     private let url: URL
     private var file: ExtAudioFileRef?
+    private var silenceTrimmer: SilenceTrimmer
 
     init(sampleRate: Double) throws {
+        silenceTrimmer = SilenceTrimmer(sampleRate: sampleRate)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString)
         try FileManager.default.createDirectory(
@@ -64,6 +66,10 @@ final class AACRecording {
     }
 
     func append(_ pcm: Data) throws {
+        try write(silenceTrimmer.process(pcm))
+    }
+
+    private func write(_ pcm: Data) throws {
         guard let file, !pcm.isEmpty else { return }
         try pcm.withUnsafeBytes { bytes in
             var buffer = AudioBufferList(
@@ -77,6 +83,7 @@ final class AACRecording {
 
     func finish() throws -> URL {
         if let file {
+            try write(silenceTrimmer.finish())
             self.file = nil
             try Self.check(ExtAudioFileDispose(file))
         }

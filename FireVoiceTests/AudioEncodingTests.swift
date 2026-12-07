@@ -29,6 +29,26 @@ struct AudioEncodingTests {
     }
 
     @Test(arguments: [16_000, 24_000])
+    func longPauseIsShortenedOnlyInTheUpload(sampleRate: Int) async throws {
+        let recording = try WaveRecording(sampleRate: Double(sampleRate))
+        defer { withExtendedLifetime(recording) {} }
+        await recording.prepareFileUpload()
+        let speech = (0..<sampleRate).map {
+            Int16(8_000 * sin(2 * Double.pi * 440 * Double($0) / Double(sampleRate)))
+        }.withUnsafeBytes { Data($0) }
+        try await recording.append(speech)
+        try await recording.append(Data(count: 3 * sampleRate * 2))
+        try await recording.append(speech)
+        let contents = try await recording.finish()
+        let upload = try AVAudioFile(forReading: contents.uploadURL)
+        let recovery = try AVAudioFile(forReading: recording.url)
+        // The AAC container may include a final padded packet.
+        #expect(abs(Double(upload.length) / Double(sampleRate) - 2.5) < 0.2)
+        #expect(recovery.length == Int64(sampleRate * 5))
+        #expect(contents.duration == 5)
+    }
+
+    @Test(arguments: [16_000, 24_000])
     func microphoneConvertsStereoFloatToMonoLittleEndianInt16(sampleRate: Int) async throws {
         let input = try stereoBuffer()
         let output = AsyncThrowingStream<Data, Error>.makeStream()
