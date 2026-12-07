@@ -102,7 +102,7 @@ struct OnboardingPage: View {
                 Spacer()
                 progress
             }
-            .padding(.horizontal, 32).frame(height: 60)
+            .padding(.leading, 86).padding(.trailing, 32).frame(height: 60)
             Divider()
             Spacer(minLength: 12)
             illustration.frame(height: 128)
@@ -147,6 +147,7 @@ struct OnboardingPage: View {
             }.padding(.horizontal, 32).frame(height: 72)
         }
         .frame(minWidth: 650, maxWidth: .infinity, minHeight: 440, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: .top)
         .background(FireAppearance.page)
         .onAppear { titleFocused = true }
         .onChange(of: step) { _ in titleFocused = true }

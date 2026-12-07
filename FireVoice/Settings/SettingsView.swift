@@ -66,7 +66,7 @@ struct SettingsView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 12).padding(.top, 23).frame(width: 172)
+            .padding(.horizontal, 12).padding(.top, 44).frame(width: 172)
             Group {
                 switch page {
                 case .dictionary:
@@ -88,6 +88,7 @@ struct SettingsView: View {
             .fireSurface(FireAppearance.page, radius: 16)
             .padding([.top, .bottom, .trailing], 8)
         }
+        .ignoresSafeArea(.container, edges: .top)
         .background(FireAppearance.sidebar)
         .frame(minWidth: 650, minHeight: 420)
         .tint(FireAppearance.accent)

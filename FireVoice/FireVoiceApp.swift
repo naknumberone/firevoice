@@ -5,18 +5,30 @@ struct FireVoiceApp: App {
     @NSApplicationDelegateAdaptor(VoiceAppDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow
 
+    private static let mainWindowID = "workspace"
+
     var body: some Scene {
-        Window("Fire Voice", id: "main") {
-            if !VoiceAppDelegate.isTestHost {
-                FirstLaunchContent(flow: delegate.flow, controller: delegate.controller)
+        Window("Fire Voice", id: Self.mainWindowID) {
+            Group {
+                if !VoiceAppDelegate.isTestHost {
+                    FirstLaunchContent(flow: delegate.flow, controller: delegate.controller)
+                } else {
+                    Color.clear
+                }
             }
-        }.defaultSize(width: 840, height: 570)
+            .toolbar {
+                ToolbarItem(placement: .automatic) { Spacer() }
+            }
+            .toolbarBackground(.hidden, for: .windowToolbar)
+        }
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .defaultSize(width: 860, height: 580)
 
         MenuBarExtra("Fire Voice", systemImage: "waveform") {
             Button("Settings…") {
                 NSApp.activate(ignoringOtherApps: true)
                 delegate.flow.refresh()
-                openWindow(id: "main")
+                openWindow(id: Self.mainWindowID)
             }
             Divider()
             Button("Quit Fire Voice") { NSApp.terminate(nil) }.keyboardShortcut("q")
