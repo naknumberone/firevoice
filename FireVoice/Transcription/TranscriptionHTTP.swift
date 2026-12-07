@@ -45,10 +45,13 @@ struct TranscriptionHTTP: Sendable {
                     "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n"
                 )
             }
+            let isAAC = file.pathExtension.lowercased() == "m4a"
+            let filename = isAAC ? "dictation.m4a" : "dictation.wav"
+            let contentType = isAAC ? "audio/mp4" : "audio/wav"
             try write(
-                "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dictation.wav\"\r\n"
+                "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n"
             )
-            try write("Content-Type: audio/wav\r\n\r\n")
+            try write("Content-Type: \(contentType)\r\n\r\n")
             let input = try FileHandle(forReadingFrom: file)
             defer { try? input.close() }
             while let chunk = try input.read(upToCount: 128 * 1024), !chunk.isEmpty {

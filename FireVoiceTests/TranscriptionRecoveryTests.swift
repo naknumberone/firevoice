@@ -114,26 +114,28 @@ struct TranscriptionRecoveryTests {
     @Test(arguments: [false, true])
     func recordedFailureAndBlankTranscriptPreserveTheFinalizedFile(blank: Bool) async throws {
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
+        let pcm = Data(repeating: 0x31, count: 32_000)
         var files: [Data] = []
         var failures = 0
         let run = TranscriptionRun(
             onUnrecognized: { url, duration, _ in
                 do { files.append(try Data(contentsOf: url)) } catch { Issue.record(error) }
-                #expect(duration == 1.0 / 16_000)
+                #expect(duration == 1)
             },
             update: { if case .failure = $0 { failures += 1 } })
         run.start(
             audio: audio.stream,
-            input: .recorded(sampleRate: 16_000) { _ in
+            input: .recorded(sampleRate: 16_000) { upload in
+                #expect(upload.pathExtension == "m4a")
                 if blank { return " \n" }
                 throw URLError(.cannotConnectToHost)
             }
         ) { throw DictationError("Unexpected connection") }
-        audio.continuation.yield(Data([1, 2]))
+        audio.continuation.yield(pcm)
         run.expectFinal()
         audio.continuation.finish()
         await run.wait()
-        #expect(files.map { $0.suffix(6) } == [Data([2, 0, 0, 0, 1, 2])])
+        #expect(files.map { $0.dropFirst(44) } == [pcm])
         #expect(failures == 1)
     }
 

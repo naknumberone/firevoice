@@ -101,7 +101,11 @@ final class TranscriptionRun {
         let recording = try SourcedFailure.tracking("Audio recording") {
             try WaveRecording(sampleRate: input.sampleRate)
         }
-        if live { startReplay(recording, connect: connect) }
+        if live {
+            startReplay(recording, connect: connect)
+        } else {
+            await recording.prepareFileUpload()
+        }
         var captureError: Error?
         do {
             try await capture(
@@ -120,7 +124,7 @@ final class TranscriptionRun {
         } else if let transcribe = input.transcribe {
             setDeadline("Recorded transcription timed out.", after: Self.recordedTimeout)
             do {
-                let text = contents.duration > 0 ? try await transcribe(recording.url) : ""
+                let text = contents.duration > 0 ? try await transcribe(contents.uploadURL) : ""
                 deliver(text)
             } catch { providerFailed(error) }
         }
@@ -144,7 +148,7 @@ final class TranscriptionRun {
                 }
                 remainingPCMBytes = remaining - chunk.count
             }
-            try await recording.append(chunk)
+            try await recording.append(chunk, live: live)
             if live { startReplay(recording, connect: connect) }
         }
         if phase == .capturing {

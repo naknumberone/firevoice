@@ -36,9 +36,13 @@ struct RecordedProviderTests {
         #expect(field.phrases.count == 1)
     }
 
-    @Test func openAIUploadsOneCompletedRecordingWithBothLanguagesAndDictionary() async throws {
+    @Test(arguments: [("wav", "audio/wav"), ("m4a", "audio/mp4")])
+    func openAIUploadsOneCompletedRecordingWithBothLanguagesAndDictionary(
+        ext: String, mime: String
+    ) async throws {
         let contents = Data("recorded audio".utf8)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(ext)
         try contents.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         let uploads = OSAllocatedUnfairLock(initialState: [URL]())
@@ -63,6 +67,7 @@ struct RecordedProviderTests {
             ] {
                 #expect(form.contains("name=\"\(pair.0)\"\r\n\r\n\(pair.1)\r\n"))
             }
+            #expect(form.contains("filename=\"dictation.\(ext)\"\r\nContent-Type: \(mime)\r\n"))
             #expect(data.range(of: contents) != nil)
             return try response(to: request, json: #"{"text":"готово"}"#)
         }

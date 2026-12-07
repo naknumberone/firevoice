@@ -5,6 +5,7 @@ actor WaveRecording {
     struct Contents {
         let duration: TimeInterval
         let containsSignal: Bool
+        let uploadURL: URL
     }
 
     private static let headerBytes = 44
@@ -27,6 +28,7 @@ actor WaveRecording {
     private let sampleRate: UInt32
     private var byteCount: UInt32 = 0
     private var containsSignal = false
+    private var aac: AACRecording?
 
     init(sampleRate: Double) throws {
         self.sampleRate = UInt32(sampleRate)
@@ -52,7 +54,11 @@ actor WaveRecording {
         try? FileManager.default.removeItem(at: url)
     }
 
-    func append(_ pcm: Data) throws {
+    func prepareFileUpload() {
+        aac = try? AACRecording(sampleRate: Double(sampleRate))
+    }
+
+    func append(_ pcm: Data, live: Bool = false) throws {
         guard pcm.count.isMultiple(of: Self.bytesPerSample),
             pcm.count <= Int(UInt32.max - 36 - byteCount)
         else {
@@ -64,6 +70,12 @@ actor WaveRecording {
         try SourcedFailure.tracking("Audio recording") { try file.write(contentsOf: pcm) }
         byteCount += UInt32(pcm.count)
         if !containsSignal { containsSignal = pcm.contains { $0 != 0 } }
+        if live {
+            aac = nil
+        } else {
+            // The lossless recovery file also serves as a fallback if the encoder fails.
+            do { try aac?.append(pcm) } catch { aac = nil }
+        }
         changes.continuation.yield(())
     }
 
@@ -90,7 +102,15 @@ actor WaveRecording {
         changes.continuation.finish()
         return Contents(
             duration: Double(byteCount) / Double(Self.bytesPerSample) / Double(sampleRate),
-            containsSignal: containsSignal)
+            containsSignal: containsSignal, uploadURL: finishUpload())
+    }
+
+    private func finishUpload() -> URL {
+        guard let compressed = try? aac?.finish(),
+            let bytes = try? compressed.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+            bytes > 0, bytes < Self.headerBytes + Int(byteCount)
+        else { return url }
+        return compressed
     }
 
     func readPCM() throws -> Data? {

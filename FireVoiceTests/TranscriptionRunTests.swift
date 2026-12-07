@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Testing
 
 @testable import FireVoice
@@ -91,6 +91,45 @@ struct TranscriptionRunTests {
         #expect(session.finishCount == 1)
     }
 
+    @Test(arguments: [16_000, 24_000])
+    func recordedUploadDecodesBothSecondsOfAudioAsAAC(sampleRate: Int) async throws {
+        let audio = AsyncThrowingStream<Data, Error>.makeStream()
+        var uploaded = false
+        let run = TranscriptionRun { if case .failure(let error) = $0 { Issue.record(error) } }
+        run.start(
+            audio: audio.stream,
+            input: .recorded(sampleRate: Double(sampleRate)) { url in
+                let file = try AVAudioFile(forReading: url)
+                #expect(file.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC)
+                #expect(file.processingFormat.sampleRate == Double(sampleRate))
+                #expect(file.processingFormat.channelCount == 1)
+                let buffer = try #require(
+                    AVAudioPCMBuffer(
+                        pcmFormat: file.processingFormat, frameCapacity: UInt32(sampleRate * 2)))
+                try file.read(into: buffer)
+                try #require(buffer.frameLength == UInt32(sampleRate * 2))
+                let channel = try #require(buffer.floatChannelData?.pointee)
+                for second in 0..<2 {
+                    let start = second * sampleRate + sampleRate / 4
+                    #expect((start..<(start + 100)).contains { abs(channel[$0]) > 0.1 })
+                }
+                let bytes = try Data(contentsOf: url).count
+                #expect(bytes < sampleRate * 2)
+                uploaded = true
+                return "recorded"
+            }
+        ) { throw DictationError("Unexpected live connection") }
+        let samples = (0..<(sampleRate / 10)).map {
+            Int16(16_000 * sin(2 * Double.pi * 440 * Double($0) / Double(sampleRate)))
+        }
+        let chunk = samples.withUnsafeBytes { Data($0) }
+        for _ in 0..<20 { audio.continuation.yield(chunk) }
+        run.expectFinal()
+        audio.continuation.finish()
+        await run.wait()
+        #expect(uploaded)
+    }
+
     @Test func emptyRecordedDictationCompletesWithoutOpeningEitherAPI() async {
         let audio = AsyncThrowingStream<Data, Error>.makeStream()
         var final: String?
@@ -156,7 +195,7 @@ struct TranscriptionRunTests {
                 return "late"
             }
         ) { throw DictationError("Unexpected live connection") }
-        audio.continuation.yield(Data([1, 2]))
+        audio.continuation.yield(Data(repeating: 0, count: 48_000))
         run.expectFinal()
         audio.continuation.finish()
         try await waitFor { uploaded != nil }
