@@ -69,8 +69,42 @@ struct DictationLifecycleTests {
         #expect(!panel.isVisible)
     }
 
-    @Test(arguments: [true, false])
-    func traceIdentifiesDeliveryOutcomeWithoutSavingPrivateText(fieldAvailable: Bool) async throws {
+    @Test(arguments: [ActivationGesture.Action.hold, .handsFree])
+    func missingFieldShowsErrorBeforeRecordingAndAllowsRetry(_ activation: ActivationGesture.Action)
+        async throws
+    {
+        let session = MemorySession()
+        let provider = StubProvider(session: session)
+        let panel = SilentPanel()
+        let field = FakeDestination()
+        field.state = nil
+        var starts = 0
+        let controller = DictationController(
+            settings: try isolatedSettings(), providers: [provider], panel: panel,
+            microphone: { StubMicrophone { starts += 1 } }, secureInput: { false },
+            insertion: { _ in TextInsertion(destination: field) })
+
+        controller.handle(.arm)
+        #expect(!panel.isVisible)
+        controller.handle(activation)
+        #expect(panel.isVisible)
+        guard case .error = panel.content else {
+            Issue.record("Expected the error indicator at activation")
+            return
+        }
+        controller.handle(.finish)
+        #expect(starts == 0)
+        #expect(provider.sessions.count == 1)
+
+        field.state = FieldState(value: "", range: NSRange(location: 0, length: 0))
+        controller.handle(.arm)
+        controller.handle(activation)
+        controller.handle(.finish)
+        await wait { field.state?.value == "finished" }
+        #expect(starts == 1)
+    }
+
+    @Test func traceIdentifiesDeliveryOutcomeWithoutSavingPrivateText() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -87,7 +121,7 @@ struct DictationLifecycleTests {
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
             trace: DictationTrace(log: log),
             insertion: { trace in
-                fieldAvailable ? TextInsertion(destination: field, trace: trace) : nil
+                TextInsertion(destination: field, trace: trace)
             })
         controller.handle(.arm)
         controller.handle(.hold)
@@ -102,7 +136,7 @@ struct DictationLifecycleTests {
         for event in [
             "attempt.armed", "gesture.hold", "gesture.finish", "audio.stopped",
             "provider.connected", "provider.final",
-            fieldAvailable ? "delivery.inserted" : "delivery.noTarget"
+            "delivery.inserted"
         ] {
             #expect(lines.contains(event))
         }
@@ -192,8 +226,7 @@ struct DictationLifecycleTests {
         #expect(field.writes == 1)
     }
 
-    @Test(arguments: [true, false])
-    func failedInsertionClosesPanelAndKeepsFinalText(fieldAvailable: Bool) async throws {
+    @Test func failedInsertionClosesPanelAndKeepsFinalText() async throws {
         let session = MemorySession()
         let field = FakeDestination()
         field.writeResult = false
@@ -201,14 +234,14 @@ struct DictationLifecycleTests {
         let controller = DictationController(
             settings: try isolatedSettings(), providers: [StubProvider(session: session)],
             panel: panel, microphone: { StubMicrophone {} }, secureInput: { false },
-            insertion: { _ in fieldAvailable ? TextInsertion(destination: field) : nil })
+            insertion: { _ in TextInsertion(destination: field) })
         controller.handle(.arm)
         controller.handle(.hold)
         session.output.continuation.yield(.preview("draft"))
         await wait { panel.text == "draft" }
         controller.handle(.finish)
         await wait { !panel.isVisible }
-        #expect(field.writes == (fieldAvailable ? 1 : 0))
+        #expect(field.writes == 1)
         #expect(panel.text == "draft")
         #expect(controller.recoverableText == "finished")
     }
@@ -234,7 +267,8 @@ extension DictationLifecycleTests {
         }
         let controller = DictationController(
             settings: settings, providers: [provider], panel: SilentPanel(),
-            microphone: { microphone }, secureInput: { false }, insertion: { _ in nil })
+            microphone: { microphone }, secureInput: { false },
+            insertion: { _ in TextInsertion(destination: FakeDestination()) })
         controller.handle(.arm)
         settings.livePolicy = policy == .always ? .never : .always
         controller.handle(handsFree ? .handsFree : .hold)
@@ -322,10 +356,11 @@ final class StubProvider: TranscriptionProvider {
 
 @MainActor
 final class SilentPanel: DictationPresenting {
-    var text = ""
+    private(set) var content: DictationContent?
+    var text: String { content?.text ?? "" }
     var isVisible = false
     func show(_ content: DictationContent) {
-        self.text = content.text
+        self.content = content
         isVisible = true
     }
     func hide() { isVisible = false }

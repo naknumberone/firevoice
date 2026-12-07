@@ -132,7 +132,12 @@ final class DictationController {
         candidate = current
         current.insertion = captureInsertion(current.trace)
         guard permitsCapture() else { return }
-        current.trace.record(current.insertion == nil ? "target.unavailable" : "target.captured")
+        guard current.insertion != nil else {
+            current.trace.record("target.unavailable")
+            current.captureError = DictationError("Could not access the focused text field.")
+            return
+        }
+        current.trace.record("target.captured")
         do {
             current.audio = try current.microphone.start(sampleRate: provider.sampleRate)
             current.trace.record("audio.started")
@@ -151,11 +156,11 @@ final class DictationController {
         }
         guard let current = attempt else { return }
         current.handsFree = handsFree
-        present(current)
         guard let audio = current.audio else {
             fail(current.captureError ?? DictationError("Microphone unavailable."))
             return
         }
+        present(current)
         if let run = current.run {
             if current.usesLive { run.enableLive() }
             return
@@ -214,7 +219,6 @@ final class DictationController {
         recoverableText = text
         current.delivery = Task { [weak self, weak current] in
             guard let self, let current, attempt === current else { return }
-            if current.insertion == nil { current.trace.record("delivery.noTarget") }
             let inserted = await current.insertion?.finish(text) == true
             guard attempt === current else { return }
             attempt = nil

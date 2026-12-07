@@ -106,7 +106,8 @@ struct DictationPanelSnapshotTests {
         settings.livePolicy = policy
         return DictationController(
             settings: settings, providers: [StubProvider(session: session)], panel: panel,
-            microphone: { StubMicrophone {} }, secureInput: { false }, insertion: { _ in nil })
+            microphone: { StubMicrophone {} }, secureInput: { false },
+            insertion: { _ in TextInsertion(destination: FakeDestination()) })
     }
 }
 
