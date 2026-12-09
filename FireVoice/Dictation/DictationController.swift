@@ -156,6 +156,7 @@ final class DictationController {
             return
         }
         current.present(on: panel)
+        current.presentWhenSoundArrives(on: panel) { [weak self] in self?.attempt === $0 }
         if let run = current.run {
             if current.usesLive { run.enableLive() }
             return

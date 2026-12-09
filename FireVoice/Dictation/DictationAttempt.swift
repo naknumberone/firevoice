@@ -13,6 +13,7 @@ final class DictationAttempt {
     var captureError: Error?
     private(set) var run: TranscriptionRun?
     var delivery: Task<Void, Never>?
+    private var soundWait: Task<Void, Never>?
     var insertion: TextInsertion?
     var preview = ""
     let trace: DictationTrace
@@ -25,6 +26,8 @@ final class DictationAttempt {
         if usesLive && hasShownWords {
             return preview.allSatisfy(\.isWhitespace) ? nil : .livePreview(preview)
         }
+        // Speech is lost until the microphone delivers sound, so the panel appears only then.
+        guard microphone.meter.hasSound else { return nil }
         return stopping ? .processing : .recording(microphone.meter)
     }
 
@@ -48,6 +51,20 @@ final class DictationAttempt {
         }
     }
 
+    /// Shows the panel once the microphone delivers sound, unless another attempt owns the
+    /// panel by then.
+    func presentWhenSoundArrives(
+        on panel: any DictationPresenting,
+        while isForeground: @escaping @MainActor (DictationAttempt) -> Bool
+    ) {
+        guard !microphone.meter.hasSound, soundWait == nil else { return }
+        soundWait = Task { [weak self, weak panel, meter = microphone.meter] in
+            await meter.waitForSound()
+            guard let self, let panel, isForeground(self) else { return }
+            present(on: panel)
+        }
+    }
+
     func startCapture(key readKey: @autoclosure () throws -> String?) throws {
         let key = try SourcedFailure.tracking("Keychain", readKey)
         guard let key, !key.isEmpty else {
@@ -67,6 +84,7 @@ final class DictationAttempt {
 
     func cancel() {
         microphone.stop()
+        soundWait?.cancel()
         run?.cancel()
         delivery?.cancel()
     }
