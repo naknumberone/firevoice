@@ -12,3 +12,10 @@ struct DictationClock {
         try await sleep(now() + duration)
     }
 }
+
+extension Duration {
+    /// Whole milliseconds, the unit of timing diagnostics.
+    var milliseconds: Int {
+        Int(components.seconds) * 1000 + Int(components.attoseconds / 1_000_000_000_000_000)
+    }
+}

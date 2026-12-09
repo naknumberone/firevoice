@@ -25,6 +25,14 @@ struct OpenAIProvider: TranscriptionProvider {
 
     var http = TranscriptionHTTP.shared
 
+    /// Any reply leaves an open connection to the upload host. The request carries no key.
+    func prepareUpload() async {
+        guard let url = URL(string: "https://api.openai.com/v1/models") else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        _ = try? await http.perform(request, nil)
+    }
+
     func transcribe(file: URL, key: String, options: TranscriptionOptions) async throws -> String {
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
         if let size, let maxRecordingBytes, size > maxRecordingBytes {

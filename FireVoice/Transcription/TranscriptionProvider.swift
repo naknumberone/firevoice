@@ -35,6 +35,8 @@ protocol TranscriptionProvider {
     var maxRecordingBytes: Int? { get }
     func termIssue(for term: String) -> StaticString?
     func resumePendingCleanup(key: @Sendable () async throws -> String) async
+    /// Opens the connection a recorded upload will use, so the upload does not wait for it.
+    func prepareUpload() async
     func transcribe(file: URL, key: String, options: TranscriptionOptions) async throws -> String
     func start(key: String, options: TranscriptionOptions) async throws -> any TranscriptionSession
 }
@@ -44,6 +46,7 @@ extension TranscriptionProvider {
     var maxRecordingBytes: Int? { nil }
     func termIssue(for term: String) -> StaticString? { nil }
     func resumePendingCleanup(key: @Sendable () async throws -> String) async {}
+    func prepareUpload() async {}
 }
 
 @MainActor

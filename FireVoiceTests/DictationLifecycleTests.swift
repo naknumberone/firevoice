@@ -348,6 +348,12 @@ final class StubProvider: TranscriptionProvider {
     var transcribeFile: (URL, TranscriptionOptions) async throws -> String = { _, _ in
         throw DictationError("Unexpected recorded transcription")
     }
+    private(set) var warmUps = 0
+    var warmUp: () async -> Void = {}
+    func prepareUpload() async {
+        warmUps += 1
+        await warmUp()
+    }
     func transcribe(file: URL, key: String, options: TranscriptionOptions) async throws -> String {
         try await transcribeFile(file, options)
     }
