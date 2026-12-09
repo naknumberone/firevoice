@@ -4,8 +4,11 @@ struct TranscriptionHTTP: Sendable {
     var perform: @Sendable (URLRequest, URL?) async throws -> (Data, URLResponse)
 
     static let shared = Self { [session = URLSession(configuration: .ephemeral)] request, file in
-        if let file { return try await session.upload(for: request, fromFile: file) }
-        return try await session.data(for: request)
+        let timing = HTTPTiming.report.map(HTTPTimingCollector.init)
+        if let file {
+            return try await session.upload(for: request, fromFile: file, delegate: timing)
+        }
+        return try await session.data(for: request, delegate: timing)
     }
 
     struct Failure: LocalizedError {

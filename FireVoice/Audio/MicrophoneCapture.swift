@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 
 @MainActor
 protocol MicrophoneInput: AnyObject {
@@ -132,12 +133,36 @@ final class PCMEncoder: @unchecked Sendable {
 
 final class MicrophoneMeter: Sendable {
     private let channel = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    // Bluetooth microphones such as AirPods send exact zeros while their link switches to
+    // headset mode, so speech in that moment never reaches the recording.
+    private let sound = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let heard = OSAllocatedUnfairLock(initialState: false)
     var levels: AsyncStream<Double> { channel.stream }
+    var hasSound: Bool { heard.withLock { $0 } }
+
+    /// Returns once the microphone delivers its first non-zero audio, or when capture ends.
+    /// Only one task may wait at a time.
+    func waitForSound() async {
+        for await _ in sound.stream { return }
+    }
 
     func publish(meanSquare: Double) {
+        let first =
+            meanSquare > 0
+            && heard.withLock { heard in
+                defer { heard = true }
+                return !heard
+            }
+        if first {
+            sound.continuation.yield()
+            sound.continuation.finish()
+        }
         let decibels = 10 * log10(max(meanSquare, 1e-10))
         channel.continuation.yield(min(1, max(0, (decibels + 54) / 45)))
     }
 
-    func finish() { channel.continuation.finish() }
+    func finish() {
+        channel.continuation.finish()
+        sound.continuation.finish()
+    }
 }

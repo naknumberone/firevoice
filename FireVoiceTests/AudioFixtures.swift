@@ -9,9 +9,15 @@ final class StubMicrophone: MicrophoneInput {
     private(set) var sampleRate: Double?
     let output = AsyncThrowingStream<Data, Error>.makeStream()
     let initialPCM: Data?
+    let hearsSound: Bool
     let started: () throws -> Void
-    init(initialPCM: Data? = Data([0, 0]), started: @escaping () throws -> Void) {
+    /// `hearsSound: false` models a Bluetooth microphone that sends digital silence at first.
+    init(
+        initialPCM: Data? = Data([0, 0]), hearsSound: Bool = true,
+        started: @escaping () throws -> Void
+    ) {
         self.initialPCM = initialPCM
+        self.hearsSound = hearsSound
         self.started = started
     }
     func start(sampleRate: Double) throws
@@ -19,6 +25,7 @@ final class StubMicrophone: MicrophoneInput {
     {
         self.sampleRate = sampleRate
         try started()
+        if hearsSound { meter.publish(meanSquare: 0.001) }
         if let initialPCM { output.continuation.yield(initialPCM) }
         return output.stream
     }

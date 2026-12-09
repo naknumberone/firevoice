@@ -156,6 +156,7 @@ final class DictationController {
             return
         }
         current.present(on: panel)
+        current.presentWhenSoundArrives(on: panel) { [weak self] in self?.attempt === $0 }
         if let run = current.run {
             if current.usesLive { run.enableLive() }
             return
@@ -189,10 +190,8 @@ final class DictationController {
             if foreground { preview(text) }
             return
         case .final(let text):
-            if !text.allSatisfy(\.isWhitespace), let run = current.run {
-                saveHistory(current, duration: run.duration, outcome: .transcript(text))
-            }
-            if foreground { complete(text) }
+            let save = historySave(of: text, for: current)
+            if foreground { complete(text, then: save) } else { save() }
         case .failure(let error):
             if foreground {
                 fail(error)
@@ -205,10 +204,7 @@ final class DictationController {
 
     private func finish() {
         guard let current = attempt, !current.stopping else { return }
-        current.stopping = true
-        current.run?.expectFinal()
-        current.microphone.stop()
-        current.trace.record("audio.stopped")
+        current.stopCapture()
         current.present(on: panel)
     }
 
@@ -222,12 +218,14 @@ final class DictationController {
         attempt.present(on: panel)
     }
 
-    private func complete(_ text: String) {
-        guard let current = attempt else { return }
+    private func complete(_ text: String, then save: @escaping () -> Void) {
+        guard let current = attempt else { return save() }
         current.delivery = Task { [weak self, weak current] in
+            // The paste goes first. Saving must still happen if the delivery is cancelled.
+            defer { save() }
             guard let self, let current, attempt === current else { return }
             if !text.allSatisfy(\.isWhitespace) {
-                let submitted = await current.insertion?.paste(text) == true
+                let submitted = await current.paste(text)
                 guard attempt === current else { return }
                 if !submitted {
                     errors.record(

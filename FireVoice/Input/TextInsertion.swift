@@ -5,7 +5,14 @@ import Carbon.HIToolbox
 /// Editors that expose a focused window also get a window identity check.
 @MainActor
 struct TextInsertion {
+    /// Reads the clipboard ahead of the paste, while the transcript is still on its way.
+    let prepare: () -> Void
     let paste: (String) async -> Bool
+
+    init(prepare: @escaping () -> Void = {}, paste: @escaping (String) async -> Bool) {
+        self.prepare = prepare
+        self.paste = paste
+    }
 
     static func capture() throws -> Self? {
         guard let app = NSWorkspace.shared.frontmostApplication, app != .current else { return nil }
@@ -16,19 +23,22 @@ struct TextInsertion {
                 "Text insertion", DictationError("Dictation is unavailable in a secure field."))
         }
         let window = attribute(target, kAXFocusedWindowAttribute)
-        return Self { text in
-            await submit(text, to: pid) {
-                guard !app.isTerminated, NSWorkspace.shared.frontmostApplication == app,
-                    !IsSecureEventInputEnabled()
-                else { return false }
-                if let window {
-                    guard let focused = attribute(target, kAXFocusedWindowAttribute),
-                        CFEqual(window, focused)
+        var clipboard: ClipboardSnapshot?
+        return Self(
+            prepare: { clipboard = ClipboardSnapshot() },
+            paste: { text in
+                await submit(text, to: pid, prepared: clipboard) {
+                    guard !app.isTerminated, NSWorkspace.shared.frontmostApplication == app,
+                        !IsSecureEventInputEnabled()
                     else { return false }
+                    if let window {
+                        guard let focused = attribute(target, kAXFocusedWindowAttribute),
+                            CFEqual(window, focused)
+                        else { return false }
+                    }
+                    return !secureField(in: target)
                 }
-                return !secureField(in: target)
-            }
-        }
+            })
     }
 
     private static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -48,6 +58,7 @@ struct TextInsertion {
 
     static func submit(
         _ text: String, to pid: pid_t, board: NSPasteboard = .general,
+        prepared: ClipboardSnapshot? = nil,
         post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) },
         isCurrent: () -> Bool
     ) async -> Bool {
@@ -57,7 +68,8 @@ struct TextInsertion {
                 keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
             let keyUp = CGEvent(
                 keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),
-            let swap = await PasteboardSwap(text, board: board, canReplace: isCurrent)
+            let swap = await PasteboardSwap(
+                text, board: board, prepared: prepared, canReplace: isCurrent)
         else { return false }
         guard !Task.isCancelled, isCurrent(), swap.ownsClipboard else {
             swap.restore()

@@ -4,12 +4,18 @@ import Foundation
 /// Incremental AAC-LC writer. The recording actor serializes access to the encoder.
 final class AACRecording {
     private let directory: URL
-    private let url: URL
+    private let sampleRate: Double
+    private var url: URL
     private var file: ExtAudioFileRef?
     private var silenceTrimmer: SilenceTrimmer
+    private var splitter: PartSplitter?
+    /// Earlier parts of the recording were closed as files of their own.
+    private(set) var isSegmented = false
 
-    init(sampleRate: Double) throws {
+    init(sampleRate: Double, segments: SegmentPolicy? = nil) throws {
+        self.sampleRate = sampleRate
         silenceTrimmer = SilenceTrimmer(sampleRate: sampleRate)
+        splitter = segments.map { PartSplitter(sampleRate: sampleRate, policy: $0) }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString)
         try FileManager.default.createDirectory(
@@ -17,18 +23,21 @@ final class AACRecording {
             attributes: [.posixPermissions: 0o700])
         self.directory = directory
         url = directory.appendingPathComponent("dictation.m4a")
+        file = try Self.create(url, sampleRate: sampleRate)
+    }
 
+    private static func create(_ url: URL, sampleRate: Double) throws -> ExtAudioFileRef {
         var aac = AudioStreamBasicDescription()
         aac.mSampleRate = sampleRate
         aac.mFormatID = kAudioFormatMPEG4AAC
         aac.mChannelsPerFrame = 1
         var size = UInt32(MemoryLayout.size(ofValue: aac))
-        try Self.check(AudioFormatGetProperty(kAudioFormatProperty_FormatInfo, 0, nil, &size, &aac))
-        try Self.check(
-            ExtAudioFileCreateWithURL(url as CFURL, kAudioFileM4AType, &aac, nil, 0, &file))
-
+        try check(AudioFormatGetProperty(kAudioFormatProperty_FormatInfo, 0, nil, &size, &aac))
+        var file: ExtAudioFileRef?
+        try check(ExtAudioFileCreateWithURL(url as CFURL, kAudioFileM4AType, &aac, nil, 0, &file))
         guard let file else { throw CocoaError(.fileWriteUnknown) }
-        try Self.configure(file, sampleRate: sampleRate)
+        try configure(file, sampleRate: sampleRate)
+        return file
     }
 
     private static func configure(_ file: ExtAudioFileRef, sampleRate: Double) throws {
@@ -65,8 +74,39 @@ final class AACRecording {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func append(_ pcm: Data) throws {
-        try write(silenceTrimmer.process(pcm))
+    var summary: DiagnosticMessage? { splitter?.summary }
+
+    /// Returns the files of parts this audio closed. They stay on disk as long as the recording.
+    @discardableResult
+    func append(_ pcm: Data) throws -> [URL] {
+        let trimmed = silenceTrimmer.process(pcm)
+        guard let audio = splitter?.process(trimmed) else {
+            try write(trimmed)
+            return []
+        }
+        var closed: [URL] = []
+        var start = audio.startIndex
+        for cut in splitter?.cuts ?? [] {
+            let end = audio.startIndex + cut
+            try write(audio[start..<end])
+            closed.append(try startNextPart())
+            start = end
+        }
+        try write(audio[start...])
+        return closed
+    }
+
+    /// Closes the current file and returns it. Later audio goes to a new file.
+    private func startNextPart() throws -> URL {
+        let finished = url
+        if let file {
+            self.file = nil
+            try Self.check(ExtAudioFileDispose(file))
+        }
+        isSegmented = true
+        url = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension("m4a")
+        file = try Self.create(url, sampleRate: sampleRate)
+        return finished
     }
 
     private func write(_ pcm: Data) throws {
@@ -83,7 +123,8 @@ final class AACRecording {
 
     func finish() throws -> URL {
         if let file {
-            try write(silenceTrimmer.finish())
+            let last = silenceTrimmer.finish()
+            try write(splitter?.finish(last) ?? last)
             self.file = nil
             try Self.check(ExtAudioFileDispose(file))
         }

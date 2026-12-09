@@ -119,16 +119,79 @@ struct DictationPanelSnapshotTests {
         #expect(panel.isVisible && panel.text.isEmpty)
     }
 
+    @Test func panelAppearsOnlyOnceTheMicrophoneDeliversSound() async throws {
+        let panel = SnapshotPanel()
+        let microphone = StubMicrophone(hearsSound: false) {}
+        let controller = try await makeController(
+            policy: .never, panel: panel, session: MemorySession(), microphone: { microphone })
+        defer { controller.shutdown() }
+        controller.handle(.arm)
+        controller.handle(.hold)
+        #expect(!panel.isVisible, "A silent microphone must keep the panel hidden")
+        // AirPods deliver exact zeros while their Bluetooth link switches to headset mode.
+        microphone.meter.publish(meanSquare: 0)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!panel.isVisible, "Digital silence must not reveal the panel")
+        microphone.meter.publish(meanSquare: 0.000_001)
+        try await waitFor {
+            if panel.isVisible, case .recording = panel.content { true } else { false }
+        }
+    }
+
+    @Test func releaseBeforeSoundKeepsThePanelHidden() async throws {
+        let panel = SnapshotPanel()
+        let controller = try await makeController(
+            policy: .never, panel: panel, session: MemorySession(),
+            microphone: { StubMicrophone(hearsSound: false) {} })
+        defer { controller.shutdown() }
+        controller.handle(.arm)
+        controller.handle(.hold)
+        controller.handle(.finish)
+        #expect(!panel.isVisible)
+    }
+
+    @Test func lateSoundFromAFinishingDictationLeavesTheNextIndicatorAlone() async throws {
+        let panel = SnapshotPanel()
+        let provider = StubProvider(session: MemorySession())
+        provider.transcribeFile = { _, _ in
+            try await Task.sleep(for: .seconds(60))
+            return ""
+        }
+        let late = StubMicrophone(hearsSound: false) {}
+        var microphones = [late, StubMicrophone {}]
+        let controller = try await makeController(
+            policy: .never, panel: panel, session: MemorySession(), provider: provider,
+            microphone: { microphones.removeFirst() })
+        defer { controller.shutdown() }
+        controller.handle(.arm)
+        controller.handle(.hold)
+        controller.handle(.finish)
+        controller.handle(.arm)
+        controller.handle(.hold)
+        guard case .recording = panel.content else {
+            Issue.record("The next dictation must show its own recording indicator")
+            return
+        }
+        late.meter.publish(meanSquare: 0.001)
+        try await Task.sleep(for: .milliseconds(50))
+        guard case .recording = panel.content else {
+            Issue.record("Late sound from the previous dictation must not take over the panel")
+            return
+        }
+    }
+
     private func makeController(
-        policy: LivePolicy, panel: SnapshotPanel, session: MemorySession
+        policy: LivePolicy, panel: SnapshotPanel, session: MemorySession,
+        provider: StubProvider? = nil,
+        microphone: @escaping () -> StubMicrophone = { StubMicrophone {} }
     ) async throws -> DictationController {
         let settings = VoiceSettings(
             defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
         settings.providerID = "soniox"
         settings.livePolicy = policy
         let controller = DictationController(
-            settings: settings, providers: [StubProvider(session: session)], panel: panel,
-            microphone: { StubMicrophone {} }, secureInput: { false },
+            settings: settings, providers: [provider ?? StubProvider(session: session)],
+            panel: panel, microphone: { microphone() }, secureInput: { false },
             insertion: { PasteSpy().insertion })
         await controller.prepareTestInput()
         return controller

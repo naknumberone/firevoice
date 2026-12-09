@@ -342,11 +342,18 @@ final class StubProvider: TranscriptionProvider {
     let name: StaticString = "Fixture"
     let sampleRate = 16000.0
     var maxRecordingBytes: Int?
+    var uploadSegments: SegmentPolicy?
     var sessions: [MemorySession]
     init(sessions: [MemorySession]) { self.sessions = sessions }
     convenience init(session: MemorySession) { self.init(sessions: [session]) }
     var transcribeFile: (URL, TranscriptionOptions) async throws -> String = { _, _ in
         throw DictationError("Unexpected recorded transcription")
+    }
+    private(set) var warmUps = 0
+    var warmUp: () async -> Void = {}
+    func prepareUpload() async {
+        warmUps += 1
+        await warmUp()
     }
     func transcribe(file: URL, key: String, options: TranscriptionOptions) async throws -> String {
         try await transcribeFile(file, options)

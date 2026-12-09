@@ -6,6 +6,14 @@ extension DictationController {
         case unrecognized(URL, Error)
     }
 
+    /// The write syncs to disk on the main actor, so a foreground dictation runs it after the paste.
+    func historySave(of text: String, for current: DictationAttempt) -> () -> Void {
+        { [weak self] in
+            guard !text.allSatisfy(\.isWhitespace), let run = current.run else { return }
+            self?.saveHistory(current, duration: run.duration, outcome: .transcript(text))
+        }
+    }
+
     func saveHistory(_ current: DictationAttempt, duration: TimeInterval, outcome: HistoryOutcome) {
         var entry = HistoryEntry(
             id: current.id, date: current.started, duration: duration,

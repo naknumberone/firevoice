@@ -2,14 +2,14 @@ import AppKit
 
 @MainActor
 final class PasteboardSwap {
-    private static var pending: [NSPasteboard.Name: PasteboardSwap] = [:]
+    fileprivate static var pending: [NSPasteboard.Name: PasteboardSwap] = [:]
     private let board: NSPasteboard
     private let previous: [NSPasteboardItem]
     private let changeCount: Int
     private let contents: PasteContents
 
     init?(
-        _ text: String, board: NSPasteboard = .general,
+        _ text: String, board: NSPasteboard = .general, prepared: ClipboardSnapshot? = nil,
         canReplace: () -> Bool = { true }
     ) async {
         // A queued ⌘V in another app must never receive the next transcript.
@@ -19,9 +19,11 @@ final class PasteboardSwap {
             do { try await Task.sleep(for: .milliseconds(15)) } catch { return nil }
         }
         let originalCount = board.changeCount
-        guard !Task.isCancelled,
-            let items = await Self.snapshot(named: board.name, at: originalCount),
-            !Task.isCancelled, canReplace(), board.changeCount == originalCount
+        guard !Task.isCancelled else { return nil }
+        var saved = await prepared?.items(at: originalCount)
+        if saved == nil { saved = await Self.snapshot(named: board.name, at: originalCount) }
+        guard let items = saved, !Task.isCancelled, canReplace(),
+            board.changeCount == originalCount
         else { return nil }
         self.board = board
         previous = items
@@ -39,7 +41,7 @@ final class PasteboardSwap {
     }
 
     @concurrent
-    private static func snapshot(named name: NSPasteboard.Name, at generation: Int) async
+    fileprivate static func snapshot(named name: NSPasteboard.Name, at generation: Int) async
         -> sending [NSPasteboardItem]?
     {
         let board = NSPasteboard(name: name)
@@ -80,6 +82,32 @@ final class PasteboardSwap {
         guard ownsClipboard else { return }
         board.prepareForNewContents(with: .currentHostOnly)
         if !previous.isEmpty { board.writeObjects(previous) }
+    }
+}
+
+/// The clipboard as it was when the key was released, read while the transcript is on its way.
+@MainActor
+final class ClipboardSnapshot {
+    private let generation: Int
+    private var items: [NSPasteboardItem]?
+    private var reading: Task<Void, Never>?
+
+    /// Fails while an earlier paste owns the clipboard. Reading its phrase would look like the
+    /// editor's read and restore the clipboard too early.
+    init?(board: NSPasteboard = .general) {
+        if PasteboardSwap.pending[board.name]?.ownsClipboard == true { return nil }
+        generation = board.changeCount
+        reading = Task { [weak self, name = board.name, generation] in
+            let items = await PasteboardSwap.snapshot(named: name, at: generation)
+            self?.items = items
+        }
+    }
+
+    /// The saved items, or nil if the clipboard has changed since or could not be read.
+    func items(at generation: Int) async -> [NSPasteboardItem]? {
+        guard generation == self.generation else { return nil }
+        await reading?.value
+        return items
     }
 }
 

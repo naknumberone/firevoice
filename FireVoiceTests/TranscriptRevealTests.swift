@@ -147,6 +147,26 @@ struct TranscriptRevealTests {
         #expect(await iterator.next() == nil)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func meterHearsTheFirstSoundAfterDigitalSilence() async {
+        let meter = MicrophoneMeter()
+        meter.publish(meanSquare: 0)
+        #expect(!meter.hasSound)
+        meter.publish(meanSquare: 0.000_001)
+        #expect(meter.hasSound)
+        // A late waiter still learns about sound that arrived before it started waiting.
+        await meter.waitForSound()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func waitingForSoundEndsWhenCaptureStopsInSilence() async {
+        let meter = MicrophoneMeter()
+        meter.publish(meanSquare: 0)
+        meter.finish()
+        await meter.waitForSound()
+        #expect(!meter.hasSound)
+    }
+
     @MainActor @Test func longTranscriptsWrapAndKeepTheLastLineVisible() throws {
         let surface = TranscriptSurface(frame: .zero)
         let short = surface.update(.livePreview("Привет"), limit: 280, reduceMotion: true)
