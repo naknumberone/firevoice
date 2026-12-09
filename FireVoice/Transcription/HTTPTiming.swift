@@ -64,6 +64,9 @@ final class HTTPTimingCollector: NSObject, URLSessionTaskDelegate {
 }
 
 extension DictationTrace {
+    /// The trace of the dictation whose recorded upload is running in this task.
+    @TaskLocal static var upload: DictationTrace?
+
     /// Records how long the provider took to return the transcript of a recorded file,
     /// and the timing of each request it made on the way.
     @MainActor
@@ -74,6 +77,8 @@ extension DictationTrace {
         record("upload.started bytes=\(bytes)")
         let began = ContinuousClock.now
         defer { record("upload.finished ms=\((ContinuousClock.now - began).milliseconds)") }
-        return try await HTTPTiming.$report.withValue({ record($0.event) }, operation: upload)
+        return try await Self.$upload.withValue(self) {
+            try await HTTPTiming.$report.withValue({ record($0.event) }, operation: upload)
+        }
     }
 }

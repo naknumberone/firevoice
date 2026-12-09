@@ -342,6 +342,7 @@ final class StubProvider: TranscriptionProvider {
     let name: StaticString = "Fixture"
     let sampleRate = 16000.0
     var maxRecordingBytes: Int?
+    var uploadSegments: SegmentPolicy?
     var sessions: [MemorySession]
     init(sessions: [MemorySession]) { self.sessions = sessions }
     convenience init(session: MemorySession) { self.init(sessions: [session]) }

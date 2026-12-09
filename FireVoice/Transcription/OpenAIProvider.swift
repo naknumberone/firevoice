@@ -16,6 +16,7 @@ struct OpenAIProvider: TranscriptionProvider {
     let sampleRate = Double(OpenAIRealtime.sampleRate)
     let minimumFileDuration: TimeInterval = 0.1
     let maxRecordingBytes: Int? = 25_000_000
+    var uploadSegments: SegmentPolicy? = .standard
 
     func termIssue(for term: String) -> StaticString? { OpenAIRealtime.termIssue(for: term) }
 
@@ -43,8 +44,13 @@ struct OpenAIProvider: TranscriptionProvider {
         let fields =
             [("model", "gpt-transcribe")] + options.languages.map { ("languages[]", $0) }
             + options.terms.map { ("keywords[]", $0) }
+            + (options.context.map { [("prompt", $0)] } ?? [])
         let data = try await http.upload(file, fields: fields, request: request)
-        return try JSONDecoder().decode(RecordedTranscript.self, from: data).text
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let reply = try decoder.decode(OpenAIRecordedReply.self, from: data)
+        if let usage = reply.usage { DictationTrace.upload?.record(usage.event) }
+        return reply.text
     }
 
     func start(
@@ -72,6 +78,25 @@ struct OpenAIProvider: TranscriptionProvider {
         } catch {
             connection.cancel(with: .goingAway, reason: nil)
             throw error
+        }
+    }
+}
+
+private struct OpenAIRecordedReply: Decodable {
+    let text: String
+    let usage: Usage?
+
+    /// What the request was billed, by audio duration or by tokens.
+    struct Usage: Decodable {
+        let seconds: Double?
+        let inputTokens: Int?
+        let outputTokens: Int?
+
+        var event: DiagnosticMessage {
+            if let seconds { return "upload.usage billedMs=\(Int((seconds * 1000).rounded()))" }
+            let input = inputTokens ?? 0
+            let output = outputTokens ?? 0
+            return "upload.usage inputTokens=\(input) outputTokens=\(output)"
         }
     }
 }

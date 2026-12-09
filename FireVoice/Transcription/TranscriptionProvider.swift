@@ -13,11 +13,19 @@ struct TranscriptionOptions {
     let languages: [String]
     let terms: [String]
     let sessionID: UUID?
+    /// The end of the text already transcribed from an earlier part of the same recording.
+    private(set) var context: String?
 
     init(languages: [String], terms: [String], sessionID: UUID? = nil) {
         self.languages = languages
         self.terms = terms
         self.sessionID = sessionID
+    }
+
+    func continuing(_ context: String?) -> Self {
+        var options = self
+        options.context = context
+        return options
     }
 }
 
@@ -33,6 +41,8 @@ protocol TranscriptionProvider {
     var sampleRate: Double { get }
     var minimumFileDuration: TimeInterval { get }
     var maxRecordingBytes: Int? { get }
+    /// Set by a provider whose recorded uploads may be split at pauses and sent in parts.
+    var uploadSegments: SegmentPolicy? { get }
     func termIssue(for term: String) -> StaticString?
     func resumePendingCleanup(key: @Sendable () async throws -> String) async
     /// Opens the connection a recorded upload will use, so the upload does not wait for it.
@@ -44,6 +54,7 @@ protocol TranscriptionProvider {
 extension TranscriptionProvider {
     var minimumFileDuration: TimeInterval { 0 }
     var maxRecordingBytes: Int? { nil }
+    var uploadSegments: SegmentPolicy? { nil }
     func termIssue(for term: String) -> StaticString? { nil }
     func resumePendingCleanup(key: @Sendable () async throws -> String) async {}
     func prepareUpload() async {}

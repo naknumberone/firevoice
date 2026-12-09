@@ -6,6 +6,10 @@ actor WaveRecording {
         let duration: TimeInterval
         let containsSignal: Bool
         let uploadURL: URL
+        /// False when earlier parts of the recording were closed as upload files of their own.
+        let isWhole: Bool
+        /// The pauses found while encoding the upload, when it was encoded.
+        var summary: DiagnosticMessage?
     }
 
     private static let headerBytes = 44
@@ -54,11 +58,13 @@ actor WaveRecording {
         try? FileManager.default.removeItem(at: url)
     }
 
-    func prepareFileUpload() {
-        aac = try? AACRecording(sampleRate: Double(sampleRate))
+    func prepareFileUpload(segments: SegmentPolicy? = nil) {
+        aac = try? AACRecording(sampleRate: Double(sampleRate), segments: segments)
     }
 
-    func append(_ pcm: Data, live: Bool = false) throws {
+    /// Returns the upload files of parts that this audio closed.
+    @discardableResult
+    func append(_ pcm: Data, live: Bool = false) throws -> [URL] {
         guard pcm.count.isMultiple(of: Self.bytesPerSample),
             pcm.count <= Int(UInt32.max - 36 - byteCount)
         else {
@@ -70,13 +76,15 @@ actor WaveRecording {
         try SourcedFailure.tracking("Audio recording") { try file.write(contentsOf: pcm) }
         byteCount += UInt32(pcm.count)
         if !containsSignal { containsSignal = pcm.contains { $0 != 0 } }
+        var closed: [URL] = []
         if live {
             aac = nil
         } else {
             // The lossless recovery file also serves as a fallback if the encoder fails.
-            do { try aac?.append(pcm) } catch { aac = nil }
+            do { closed = try aac?.append(pcm) ?? [] } catch { aac = nil }
         }
         changes.continuation.yield(())
+        return closed
     }
 
     func finish() throws -> Contents {
@@ -100,17 +108,21 @@ actor WaveRecording {
             try file.write(contentsOf: header)
         }
         changes.continuation.finish()
+        let upload = finishUpload()
         return Contents(
             duration: Double(byteCount) / Double(Self.bytesPerSample) / Double(sampleRate),
-            containsSignal: containsSignal, uploadURL: finishUpload())
+            containsSignal: containsSignal, uploadURL: upload.url, isWhole: upload.whole,
+            summary: aac?.summary)
     }
 
-    private func finishUpload() -> URL {
-        guard let compressed = try? aac?.finish(),
+    private func finishUpload() -> (url: URL, whole: Bool) {
+        guard let aac, let compressed = try? aac.finish(),
             let bytes = try? compressed.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-            bytes > 0, bytes < Self.headerBytes + Int(byteCount)
-        else { return url }
-        return compressed
+            bytes > 0
+        else { return (url, true) }
+        // The last part follows the parts already closed. A lost encoder falls back to the WAV.
+        if aac.isSegmented { return (compressed, false) }
+        return bytes < Self.headerBytes + Int(byteCount) ? (compressed, true) : (url, true)
     }
 
     func readPCM() throws -> Data? {

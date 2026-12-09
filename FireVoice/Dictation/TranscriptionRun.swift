@@ -10,26 +10,6 @@ final class TranscriptionRun {
         case failure(Error)
     }
 
-    struct Input {
-        let sampleRate: Double
-        let maxFileBytes: Int?
-        let minimumFileDuration: TimeInterval
-        let transcribe: (@MainActor (URL) async throws -> String)?
-
-        static func live(sampleRate: Double) -> Self {
-            Self(sampleRate: sampleRate, maxFileBytes: nil, minimumFileDuration: 0, transcribe: nil)
-        }
-
-        static func recorded(
-            sampleRate: Double, maxFileBytes: Int? = nil, minimumFileDuration: TimeInterval = 0,
-            transcribe: @escaping @MainActor (URL) async throws -> String
-        ) -> Self {
-            Self(
-                sampleRate: sampleRate, maxFileBytes: maxFileBytes,
-                minimumFileDuration: minimumFileDuration, transcribe: transcribe)
-        }
-    }
-
     private enum Phase {
         case capturing, draining, endingAudio, closed
     }
@@ -57,6 +37,7 @@ final class TranscriptionRun {
     private var sentAudio = false
     private var providerError: Error?
     private var recording = Recording.capturing
+    private var uploads: SegmentUploads?
     private(set) var duration: TimeInterval = 0
 
     init(
@@ -95,6 +76,9 @@ final class TranscriptionRun {
     func enableLive() {
         guard phase == .capturing else { return }
         live = true
+        // The live session replays the whole recording, so no part is transcribed twice.
+        uploads?.cancel()
+        uploads = nil
     }
 
     private func record(
@@ -107,7 +91,8 @@ final class TranscriptionRun {
         if live {
             startReplay(recording, connect: connect)
         } else {
-            await recording.prepareFileUpload()
+            await recording.prepareFileUpload(segments: input.segments)
+            uploads = input.transcribe.map(SegmentUploads.init)
         }
         var captureError: Error?
         do {
@@ -120,18 +105,20 @@ final class TranscriptionRun {
         try Task.checkCancellation()
         self.recording = .finalized(recording, contents)
         duration = contents.duration
+        if let summary = contents.summary { trace.record(summary) }
         if let error = captureError ?? providerError {
             failWithRecording(error)
         } else if live {
             startReplay(recording, connect: connect)
-        } else if let transcribe = input.transcribe {
+        } else if let uploads {
             guard duration > 0, duration >= input.minimumFileDuration else {
                 finishSuccessfully("")
                 return
             }
             setDeadline("Recorded transcription timed out.", after: Self.recordedTimeout)
             do {
-                let text = try await transcribe(contents.uploadURL)
+                let text = try await uploads.finish(
+                    with: contents.uploadURL, whole: contents.isWhole)
                 deliver(text)
             } catch { providerFailed(error) }
         }
@@ -150,18 +137,23 @@ final class TranscriptionRun {
                         expectFinal()
                         onRecordingLimit()
                     }
-                    try await recording.append(chunk.prefix(remaining))
+                    try await append(chunk.prefix(remaining), to: recording)
                     break
                 }
                 remainingPCMBytes = remaining - chunk.count
             }
-            try await recording.append(chunk, live: live)
+            try await append(chunk, to: recording)
             if live { startReplay(recording, connect: connect) }
         }
         if phase == .capturing {
             throw SourcedFailure(
                 "Microphone", DictationError("The microphone stopped unexpectedly."))
         }
+    }
+
+    /// A part of the upload closed by this audio is sent at once, while the recording continues.
+    private func append(_ chunk: Data, to recording: WaveRecording) async throws {
+        for part in try await recording.append(chunk, live: live) { uploads?.add(part) }
     }
 
     func expectFinal() {
@@ -195,6 +187,7 @@ final class TranscriptionRun {
 
     private func stopProvider() {
         deadline?.cancel()
+        uploads?.cancel()
         reader?.cancel()
         replay?.cancel()
         session?.cancel()

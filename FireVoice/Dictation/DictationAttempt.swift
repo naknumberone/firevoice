@@ -146,9 +146,11 @@ final class DictationAttempt {
             input = .recorded(
                 sampleRate: provider.sampleRate, maxFileBytes: provider.maxRecordingBytes,
                 minimumFileDuration: provider.minimumFileDuration,
-                transcribe: { [provider, apiKey, options, trace] file in
+                segments: provider.uploadSegments,
+                transcribe: { [provider, apiKey, options, trace] file, context in
                     try await trace.timingUpload(of: file) {
-                        try await provider.transcribe(file: file, key: apiKey, options: options)
+                        try await provider.transcribe(
+                            file: file, key: apiKey, options: options.continuing(context))
                     }
                 })
             keepUploadWarm()
